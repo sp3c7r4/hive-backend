@@ -111,7 +111,10 @@ export const createLessonSchema = z.object({
 	description: z.string().optional(),
 	type: z.nativeEnum(LessonType).default(LessonType.VIDEO),
 	duration: z.string().max(100).optional(),
-	sortOrder: z.number().int().default(0),
+	/* @info - Optional, not default 0: the service puts a lesson last when the caller
+	 *         does not pin a position, and a default here made "not sent" look like
+	 *         "first", which is what rendered every new lesson second. */
+	sortOrder: z.number().int().optional(),
 	freePreview: z.boolean().optional(),
 	randomizeQuestions: z.boolean().optional(),
 	videoUrl: z.string().max(1000).optional(),

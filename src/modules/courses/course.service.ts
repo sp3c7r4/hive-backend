@@ -1114,6 +1114,10 @@ export class CourseService {
 		const lesson = await this.lessonsRepo.create({
 			...lessonData,
 			moduleId,
+			/* @info - Last by default: the column default of 0 made every new lesson tie
+			 * with the first one and render second. */
+			sortOrder:
+				lessonData.sortOrder ?? (await this.nextLessonSortOrder(moduleId)),
 		} as any);
 		/* @info - The meeting lives on the lesson's live session, not on the lesson */
 		const session = await this.liveSessions.syncLessonMeeting(
@@ -1128,6 +1132,19 @@ export class CourseService {
 			await enqueueLessonForIndexing(lesson.id);
 		}
 		return { ...lesson, ...toLiveSessionFields(session) };
+	};
+
+	/** Highest `sort_order` in the module plus one; 0 for a module with no lessons. */
+	private nextLessonSortOrder = async (moduleId: number) => {
+		const siblings = await this.lessonsRepo.findMany(
+			eq(lessons.moduleId, moduleId),
+		);
+		return (
+			siblings.reduce(
+				(next, lesson) => Math.max(next, Number(lesson.sortOrder)),
+				-1,
+			) + 1
+		);
 	};
 
 	listLessons = async (moduleId: number, authData?: IAuthData) => {

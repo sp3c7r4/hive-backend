@@ -54,6 +54,8 @@ function buildService() {
 	};
 	const lessonsRepo = {
 		findById: vi.fn(),
+		/* @info - `createLesson` reads the module's lessons to put the new one last. */
+		findMany: vi.fn().mockResolvedValue([]),
 		update: vi.fn(),
 		softDelete: vi.fn(),
 		create: vi.fn(),
@@ -272,7 +274,7 @@ describe("course ownership — lessons", () => {
 		} as any);
 		expect(lesson.id).toBe(1000);
 		expect(f.lessonsRepo.create).toHaveBeenCalledWith(
-			expect.objectContaining({ moduleId: mod.id, title: "L" }),
+			expect.objectContaining({ moduleId: mod.id, title: "L", sortOrder: 0 }),
 		);
 	});
 
