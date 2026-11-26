@@ -44,6 +44,18 @@ describe("CSVProcessor", () => {
 		]);
 	});
 
+	it("refuses a row with more columns than the header", async () => {
+		await expect(
+			CSVProcessor({
+				file: Buffer.from(
+					"question,type,answer\nWhat?,multiple,Four\nBad?,multiple,X,extra\n",
+				),
+				headerEnabled: true,
+				headers: HEADERS,
+			}),
+		).rejects.toThrow("Row 3 has more columns than the header row");
+	});
+
 	it("names the missing and unexpected columns when the header is wrong", async () => {
 		await expect(
 			CSVProcessor({
@@ -126,7 +138,7 @@ describe("XLSXProcessor", () => {
 				headers: HEADERS,
 				maxDataRows: 500,
 			}),
-		).rejects.toThrow("The file has more than 500 question rows");
+		).rejects.toThrow("A file can hold at most 500 questions");
 	});
 
 	it("reads an XLSX that fits under the cap", async () => {
@@ -138,6 +150,38 @@ describe("XLSXProcessor", () => {
 		});
 
 		expect(rows).toHaveLength(1);
+	});
+
+	it("resolves a header-only workbook to an empty list", async () => {
+		const rows = await XLSXProcessor<Record<string, unknown>>({
+			file: workbook([HEADERS]),
+			headerEnabled: true,
+			headers: HEADERS,
+		});
+
+		expect(rows).toEqual([]);
+	});
+
+	it("keeps a blank row's place so row numbers match the spreadsheet", async () => {
+		const rows = await XLSXProcessor<Record<string, any>>({
+			file: workbook([HEADERS, ["", "", ""], ["Q1", "fillblank", "A"]]),
+			headerEnabled: true,
+			headers: HEADERS,
+		});
+
+		expect(rows).toHaveLength(2);
+		expect(rows[1]?.__row).toBe(3);
+		expect(rows[0]?.question).toBe("");
+	});
+
+	it("refuses a data row with more columns than the header", async () => {
+		await expect(
+			XLSXProcessor({
+				file: workbook([HEADERS, ["Q1", "fillblank", "A", "extra"]]),
+				headerEnabled: true,
+				headers: HEADERS,
+			}),
+		).rejects.toThrow("Row 2 has more columns than the header row");
 	});
 
 	it("names the wrong columns", async () => {

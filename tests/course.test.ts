@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, expect, it } from "vitest";
 import { testApp } from "./setup";
 
 const auth = { "Content-Type": "application/json" };
@@ -14,13 +14,9 @@ describe("POST /api/v1/courses", () => {
 	});
 });
 
-describe("GET /api/v1/courses", () => {
-	it("returns 401 without auth", async () => {
-		const res = await testApp.request("/api/v1/courses", { headers: auth });
-		expect(res.status).toBe(401);
-	});
-});
-
+/* @info - GET /courses is public since the landing page lists published courses
+ * before sign-in, so it is not a 401 case. Its contract, including the filter and
+ * the anonymous read, is covered by tests/public-listings-api.test.ts. */
 describe("GET /api/v1/courses/:id", () => {
 	it("returns 401 without auth", async () => {
 		const res = await testApp.request("/api/v1/courses/1", { headers: auth });
@@ -41,7 +37,9 @@ describe("POST /api/v1/courses/:courseId/modules", () => {
 
 describe("GET /api/v1/courses/:courseId/modules", () => {
 	it("returns 401 without auth", async () => {
-		const res = await testApp.request("/api/v1/courses/1/modules", { headers: auth });
+		const res = await testApp.request("/api/v1/courses/1/modules", {
+			headers: auth,
+		});
 		expect(res.status).toBe(401);
 	});
 });
@@ -59,7 +57,9 @@ describe("POST /api/v1/modules/:moduleId/lessons", () => {
 
 describe("GET /api/v1/modules/:moduleId/lessons", () => {
 	it("returns 401 without auth", async () => {
-		const res = await testApp.request("/api/v1/modules/1/lessons", { headers: auth });
+		const res = await testApp.request("/api/v1/modules/1/lessons", {
+			headers: auth,
+		});
 		expect(res.status).toBe(401);
 	});
 });

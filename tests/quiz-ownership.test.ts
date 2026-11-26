@@ -1,7 +1,35 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ForbiddenError } from "@/errors";
 import type { IAuthData } from "@/interfaces/auth/auth.interface";
-import { QuizService } from "@/modules/assessments/quiz.service";
+
+/** @info - Assigned by buildService from the same fresh module copy the service came
+ * out of: resetModules gives a second copy of every module, and instanceof only
+ * holds inside one copy. */
+let ForbiddenError: typeof import("@/errors").ForbiddenError;
+
+/** @info - updateQuestion and deleteQuestion write inside a transaction now, and
+ * this suite has no database, so the transaction helper runs against this stub:
+ * the lock query answers one lesson row, and a repository update echoes its data. */
+const mocks = vi.hoisted(() => ({
+	tx: {
+		select: () => ({
+			from: () => ({
+				where: () => ({
+					limit: async () => [{ id: 1, type: "quiz" }],
+					for: () => ({ limit: async () => [{ id: 1, type: "quiz" }] }),
+				}),
+			}),
+		}),
+		update: () => ({
+			set: (data: unknown) => ({
+				where: () => ({ returning: async () => [data] }),
+			}),
+		}),
+	},
+}));
+
+vi.mock("@/db/postgres.db", () => ({
+	getDb: () => ({ transaction: (fn: (tx: unknown) => unknown) => fn(mocks.tx) }),
+}));
 
 /**
  * @info - Quiz authorization. Every instructor route in the assessments module
@@ -32,7 +60,16 @@ const otherQuestion = {
 	correctAnswer: "Not yours",
 };
 
-function buildService() {
+async function buildService() {
+	/* @info - Reset and re-import so the module graph picks up the getDb mock above:
+	 * tests/setup.ts loads the real database module first, and a static import would
+	 * keep that copy. */
+	vi.resetModules();
+	const [{ QuizService }, errors] = await Promise.all([
+		import("@/modules/assessments/quiz.service"),
+		import("@/errors"),
+	]);
+	ForbiddenError = errors.ForbiddenError;
 	const service = QuizService.getInstance();
 	const courses = { findById: vi.fn() };
 	const modules = { findById: vi.fn() };
@@ -58,7 +95,7 @@ function buildService() {
 
 /** @info - Resolves the standard "stranger's question" fixture through the
  *  lesson → module → course chain the guard has to walk. */
-function stubForeignQuestion(f: ReturnType<typeof buildService>) {
+function stubForeignQuestion(f: Awaited<ReturnType<typeof buildService>>) {
 	f.courses.findById.mockResolvedValue(otherCourse);
 	f.modules.findById.mockResolvedValue(otherModule);
 	f.lessons.findById.mockResolvedValue(otherLesson);
@@ -84,10 +121,10 @@ const rejectsForAnotherReason = async (call: Promise<unknown>) => {
 };
 
 describe("quiz results — instructor may only read their own course", () => {
-	let f: ReturnType<typeof buildService>;
+	let f: Awaited<ReturnType<typeof buildService>>;
 
-	beforeEach(() => {
-		f = buildService();
+	beforeEach(async () => {
+		f = await buildService();
 	});
 
 	it("403 when a stranger reads another instructor's course results", async () => {
@@ -120,10 +157,10 @@ describe("quiz results — instructor may only read their own course", () => {
 });
 
 describe("quiz builder — instructor may only touch their own questions", () => {
-	let f: ReturnType<typeof buildService>;
+	let f: Awaited<ReturnType<typeof buildService>>;
 
-	beforeEach(() => {
-		f = buildService();
+	beforeEach(async () => {
+		f = await buildService();
 	});
 
 	it("403 listing another instructor's lesson questions", async () => {

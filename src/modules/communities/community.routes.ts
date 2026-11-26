@@ -53,6 +53,9 @@ const optionalAuth = async (c: Context, next: Next) => {
 };
 communityRouter.get("/:slug", optionalAuth, controller.getBySlug);
 
+/** @info - Public route: the landing page lists public communities without a token. */
+communityRouter.get("/", controller.list);
+
 /** @info - All other community routes require auth */
 communityRouter.use("*", jwt.validateToken);
 
@@ -71,8 +74,13 @@ communityRouter.post(
 	}),
 	controller.create,
 );
-communityRouter.get("/", controller.list);
-communityRouter.get("/:slug/analytics", controller.analytics);
+/* @info - Revenue and enrolment counts: the owner or an admin, never any signed-in
+ * user. The guard reads `:slug`, so it sits inline. */
+communityRouter.get(
+	"/:slug/analytics",
+	requireCommunityAdmin,
+	controller.analytics,
+);
 communityRouter.patch(
 	"/:id",
 	zod.validate.body(updateCommunitySchema),

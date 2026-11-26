@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { Hono } from "hono";
 import { connectPostgresDB, getDb } from "@/db/postgres.db";
 import { CacheService } from "@/services/cache.service";
@@ -899,5 +899,137 @@ describe("AC20 - an open assessment does not appear in the grading tab", () => {
 			(row) => Number(row.lessonId) === quizLessonId,
 		);
 		expect(rows.length).toBeGreaterThan(0);
+	});
+});
+
+describe("grading a true or false answer", () => {
+	/* @info - The import once wrote TRUE/FALSE into correct_answer while the
+	 * student screen always sends true/false. Grading compares strings, so every
+	 * one of those was marked wrong; both grading paths must agree on one rule. */
+	let tfLessonId: number;
+	let tfQuestionId: number;
+
+	const freshLesson = async () => {
+		tfLessonId = (
+			await one(
+				`INSERT INTO lessons (module_id, title, type, status, time_limit_minutes)
+				 SELECT id, 'True or false', 'assessment', 'published', 30 FROM modules WHERE course_id = ${courseId} RETURNING id`,
+			)
+		).id as number;
+		tfQuestionId = (
+			await one(
+				`INSERT INTO quiz_questions (lesson_id, type, text, correct_answer, points)
+				 VALUES (${tfLessonId}, 'truefalse', 'TF?', 'TRUE', 1) RETURNING id`,
+			)
+		).id as number;
+	};
+
+	const attempt = async (selected: string) => {
+		await sql(
+			`INSERT INTO quiz_attempts (user_id, lesson_id, question_id, selected_answer, is_correct)
+			 VALUES (${studentId}, ${tfLessonId}, ${tfQuestionId}, '${selected}', false)`,
+		);
+	};
+
+	afterEach(async () => {
+		await sql(`DELETE FROM quiz_attempts WHERE lesson_id = ${tfLessonId}`);
+		await sql(
+			`DELETE FROM assessment_sessions WHERE lesson_id = ${tfLessonId}`,
+		);
+		await sql(`DELETE FROM quiz_questions WHERE lesson_id = ${tfLessonId}`);
+		await sql(`DELETE FROM lessons WHERE id = ${tfLessonId}`);
+	});
+
+	it("marks a lowercase true answer correct on submit", async () => {
+		await freshLesson();
+		await sql(
+			`INSERT INTO assessment_sessions (user_id, lesson_id, started_at)
+			 VALUES (${studentId}, ${tfLessonId}, now())`,
+		);
+
+		const res = await call(`/quiz/attempts`, STUDENT_AUTH, {
+			method: "POST",
+			body: {
+				lessonId: tfLessonId,
+				answers: [{ questionId: tfQuestionId, selectedAnswer: "true" }],
+			},
+		});
+		const body = await bodyOf(res);
+
+		expect(res.status).toBe(200);
+		expect(body.data.data.results[0].isCorrect).toBe(true);
+	});
+
+	it("keeps a wrong true or false answer wrong on submit", async () => {
+		await freshLesson();
+		await sql(
+			`INSERT INTO assessment_sessions (user_id, lesson_id, started_at)
+			 VALUES (${studentId}, ${tfLessonId}, now())`,
+		);
+
+		const res = await call(`/quiz/attempts`, STUDENT_AUTH, {
+			method: "POST",
+			body: {
+				lessonId: tfLessonId,
+				answers: [{ questionId: tfQuestionId, selectedAnswer: "false" }],
+			},
+		});
+		const body = await bodyOf(res);
+
+		expect(res.status).toBe(200);
+		expect(body.data.data.results[0].isCorrect).toBe(false);
+	});
+
+	it("re-grades an expired attempt against a legacy uppercase answer", async () => {
+		await freshLesson();
+		await attempt("true");
+		await sql(
+			`INSERT INTO assessment_sessions (user_id, lesson_id, started_at)
+			 VALUES (${studentId}, ${tfLessonId}, now() - interval '90 minutes')`,
+		);
+
+		const res = await call(`/quiz/attempts/${tfLessonId}`, STUDENT_AUTH);
+		const rows = (await bodyOf(res)).data.data as any[];
+
+		expect(res.status).toBe(200);
+		expect(rows[0].isCorrect).toBe(true);
+	});
+
+	it("leaves an expired wrong answer wrong", async () => {
+		await freshLesson();
+		await attempt("false");
+		await sql(
+			`INSERT INTO assessment_sessions (user_id, lesson_id, started_at)
+			 VALUES (${studentId}, ${tfLessonId}, now() - interval '90 minutes')`,
+		);
+
+		const res = await call(`/quiz/attempts/${tfLessonId}`, STUDENT_AUTH);
+		const rows = (await bodyOf(res)).data.data as any[];
+
+		expect(rows[0].isCorrect).toBe(false);
+		const stored = await one(
+			`SELECT is_correct FROM quiz_attempts WHERE lesson_id = ${tfLessonId}`,
+		);
+		expect(stored.is_correct).toBe(false);
+	});
+
+	it("opens exactly one session for two simultaneous Starts", async () => {
+		await freshLesson();
+
+		const [first, second] = await Promise.all([
+			call(`/quiz/lessons/${tfLessonId}/assessment/start`, STUDENT_AUTH, {
+				method: "POST",
+			}),
+			call(`/quiz/lessons/${tfLessonId}/assessment/start`, STUDENT_AUTH, {
+				method: "POST",
+			}),
+		]);
+
+		expect(first.status).toBe(200);
+		expect(second.status).toBe(200);
+		const rows = await one(
+			`SELECT count(*)::int n FROM assessment_sessions WHERE user_id = ${studentId} AND lesson_id = ${tfLessonId}`,
+		);
+		expect(rows.n).toBe(1);
 	});
 });

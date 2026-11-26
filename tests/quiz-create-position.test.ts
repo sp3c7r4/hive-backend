@@ -160,6 +160,32 @@ describe("POST /quiz/lessons/:lessonId/questions position", () => {
 		expect([a.sortOrder, b.sortOrder].every((n) => (n ?? 0) >= 8)).toBe(true);
 	});
 
+	it("completes 25 creates and 25 updates on one lesson without exhausting the pool", async () => {
+		/* @info - Every write takes the lesson-row lock inside its own transaction. If
+		 * anything inside that transaction borrowed a second pooled connection, ten
+		 * of these in flight would hold every connection and wait forever. */
+		const createdRows = await Promise.all(
+			Array.from({ length: 25 }, (_, i) => created({ text: `Pool ${i}?` })),
+		);
+
+		expect(createdRows.every((row) => row.status === 201)).toBe(true);
+
+		const updates = await Promise.all(
+			createdRows.map((row, i) =>
+				app.request(`/api/v1/quiz/questions/${row.id}`, {
+					method: "PATCH",
+					headers: {
+						Authorization: `Bearer ${ownerToken}`,
+						"Content-Type": "application/json",
+					},
+					body: JSON.stringify({ text: `Pool ${i} edited?` }),
+				}),
+			),
+		);
+
+		expect(updates.every((res) => res.status === 200)).toBe(true);
+	});
+
 	it("returns the list in position order", async () => {
 		const res = await app.request(
 			`/api/v1/quiz/lessons/${lessonId}/questions`,

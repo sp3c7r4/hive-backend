@@ -40,6 +40,18 @@ beforeEach(() => {
 
 function buildService() {
 	const service = CourseService.getInstance();
+	/* @info - The delete guard counts student work in the database. This suite stubs
+	 * every repository and never connects one, so the counts are stubbed to "no
+	 * work"; the guard's own behaviour lives in tests/lesson-delete-guard.test.ts. */
+	service.lessonWork = {
+		lessonStudentWork: async () => ({
+			progress: 0,
+			attempts: 0,
+			sessions: 0,
+			submissions: 0,
+		}),
+		moduleLessonRows: async () => [],
+	};
 	const coursesRepo = {
 		findById: vi.fn(),
 		update: vi.fn(),

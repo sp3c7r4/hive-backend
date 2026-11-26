@@ -30,15 +30,9 @@ describe("POST /api/v1/communities", () => {
 	});
 });
 
-describe("GET /api/v1/communities", () => {
-	it("returns 401 without auth", async () => {
-		const res = await testApp.request("/api/v1/communities", {
-			headers: { "Content-Type": "application/json" },
-		});
-		expect(res.status).toBe(401);
-	});
-});
-
+/* @info - GET /communities is public since the landing page lists public
+ * communities before sign-in, so it is not a 401 case. Its contract, including the
+ * anonymous read, is covered by tests/public-listings-api.test.ts. */
 describe("GET /api/v1/communities/:slug", () => {
 	it("is public — returns 404 for unknown slug without auth", async () => {
 		vi.resetModules();

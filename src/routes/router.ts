@@ -24,6 +24,7 @@ import {
 import { reviewRouter } from "@/modules/reviews";
 import { searchRouter } from "@/modules/search";
 import { studentRouter } from "@/modules/student";
+import { lessonCommunityRouter } from "@/modules/lessons-community";
 import { testRouter } from "@/modules/test";
 import { uploadRouter } from "@/modules/upload";
 import { userRouter } from "@/modules/user/user.routes";
@@ -50,6 +51,7 @@ router.route("/messages", messagingRouter);
 router.route("/members", memberRouter);
 router.route("/modules", moduleRouter);
 router.route("/quiz", quizRouter);
+router.route("/", lessonCommunityRouter);
 router.route("/submissions", submissionRouter);
 router.route("/test", testRouter);
 router.route("/live", liveRouter);

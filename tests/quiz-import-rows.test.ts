@@ -62,7 +62,7 @@ describe("the example file that ships as the template", () => {
 		});
 	});
 
-	it("normalises a true or false row to TRUE", async () => {
+	it("stores a true or false row the way the editor does", async () => {
 		const rows = await CSVProcessor<Record<string, unknown>>({
 			file: sample,
 			headerEnabled: true,
@@ -73,8 +73,8 @@ describe("the example file that ships as the template", () => {
 
 		expect(questions[3]?.question).toMatchObject({
 			type: "truefalse",
-			options: ["True", "False"],
-			correctAnswer: "TRUE",
+			options: [],
+			correctAnswer: "true",
 		});
 	});
 
@@ -145,17 +145,20 @@ describe("points", () => {
 });
 
 describe("true or false", () => {
-	it.each(["true", "TRUE", "True", true])("stores %s as TRUE", (answer) => {
+	it.each(["true", "TRUE", "True", true])("stores %s as true", (answer) => {
 		const { errors, questions } = oneRow({ type: "truefalse", answer });
 
 		expect(errors).toEqual([]);
-		expect(questions[0]?.question.correctAnswer).toBe("TRUE");
+		expect(questions[0]?.question.correctAnswer).toBe("true");
+		expect(questions[0]?.question.options).toEqual([]);
 	});
 
-	it.each(["false", "FALSE", false])("stores %s as FALSE", (answer) => {
-		const { questions } = oneRow({ type: "truefalse", answer });
+	it.each(["false", "FALSE", false])("stores %s as false", (answer) => {
+		const { errors, questions } = oneRow({ type: "truefalse", answer });
 
-		expect(questions[0]?.question.correctAnswer).toBe("FALSE");
+		expect(errors).toEqual([]);
+		expect(questions[0]?.question.correctAnswer).toBe("false");
+		expect(questions[0]?.question.options).toEqual([]);
 	});
 
 	it("refuses an answer that is neither", () => {
@@ -176,15 +179,14 @@ describe("multiple choice", () => {
 		expect(errors[0]).toMatchObject({ field: "options" });
 	});
 
-	it("collapses exact duplicates and keeps the first order", () => {
-		const { errors, questions } = oneRow({
+	it("refuses duplicate options", () => {
+		const { errors } = oneRow({
 			type: "multiple",
 			options: "A|B|A",
 			answer: "B",
 		});
 
-		expect(errors).toEqual([]);
-		expect(questions[0]?.question.options).toEqual(["A", "B"]);
+		expect(errors[0]).toMatchObject({ field: "options" });
 	});
 
 	it("refuses a row whose duplicates leave fewer than two options", () => {
@@ -205,6 +207,26 @@ describe("multiple choice", () => {
 		});
 
 		expect(errors[0]).toMatchObject({ field: "answer" });
+	});
+
+	it("accepts up to ten options", () => {
+		const { errors } = oneRow({
+			type: "multiple",
+			options: "A|B|C|D|E|F|G|H|I|J",
+			answer: "A",
+		});
+
+		expect(errors).toEqual([]);
+	});
+
+	it("refuses eleven options", () => {
+		const { errors } = oneRow({
+			type: "multiple",
+			options: "A|B|C|D|E|F|G|H|I|J|K",
+			answer: "A",
+		});
+
+		expect(errors[0]).toMatchObject({ field: "options" });
 	});
 
 	it("refuses an answer that differs in case only", () => {
@@ -294,13 +316,50 @@ describe("common rules", () => {
 		});
 	});
 
-	it("numbers rows from the first data row", () => {
+	it("refuses an answer longer than 500 characters", () => {
+		const { errors } = oneRow({ answer: "x".repeat(501) });
+
+		expect(errors[0]).toMatchObject({ field: "answer" });
+	});
+
+	it("accepts an answer of exactly 500 characters", () => {
+		const { errors } = oneRow({ answer: "x".repeat(500) });
+
+		expect(errors).toEqual([]);
+	});
+
+	it("numbers rows as the spreadsheet shows them, header row included", () => {
 		const { errors } = mapRows([
 			{ question: "", type: "fillblank", answer: "x" },
 			{ question: "ok", type: "fillblank", answer: "y" },
 			{ question: "", type: "fillblank", answer: "z" },
 		]);
 
-		expect(errors.map((e) => e.row)).toEqual([1, 3]);
+		expect(errors.map((e) => e.row)).toEqual([2, 4]);
+	});
+
+	it("keeps a row number the workbook reported", () => {
+		const { errors } = mapRows([
+			{ question: "", type: "fillblank", answer: "x", __row: 7 },
+		]);
+
+		expect(errors[0]?.row).toBe(7);
+	});
+
+	it("skips a row where every cell is empty", () => {
+		const { questions, errors } = mapRows([
+			{
+				question: "",
+				type: "",
+				answer: "",
+				options: "",
+				explanation: "",
+				points: "",
+			},
+			{},
+		]);
+
+		expect(questions).toEqual([]);
+		expect(errors).toEqual([]);
 	});
 });

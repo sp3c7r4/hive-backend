@@ -5,6 +5,7 @@ import { LessonMeetingType, LessonType, UserRole } from "@/enums";
 import { withPresignedUrl, withTransaction } from "@/helpers";
 import {
 	throwBadRequestError,
+	throwConflictError,
 	throwForbiddenError,
 	throwNotFoundError,
 } from "@/helpers/errors/throw-errors";
@@ -18,6 +19,11 @@ import {
 } from "@/modules/assessments/leaderboard";
 import { communities } from "@/modules/communities/community.model";
 import { assertPublishTarget } from "@/modules/communities/community-publish-target";
+import {
+	lessonStudentWork,
+	moduleLessonRows,
+	studentWorkSummary,
+} from "./lesson-work";
 import { isModuleLocked, unlockAtFrom } from "./module-unlock";
 
 /**
@@ -132,6 +138,11 @@ function assertSameIdSet(
 
 export class CourseService {
 	private static instance: CourseService;
+
+	/* @info - The delete guard's database reads, kept on the instance so the
+	 * ownership unit tests (stubbed repositories, no database) can replace them.
+	 * The real counts are covered by tests/lesson-delete-guard.test.ts. */
+	lessonWork = { lessonStudentWork, moduleLessonRows };
 	private coursesRepo: CourseRepository;
 	private modulesRepo: ModuleRepository;
 	private lessonsRepo: LessonRepository;
@@ -241,9 +252,7 @@ export class CourseService {
 		 * order (lesson sort order, then lesson id), which is not the module-major order
 		 * the cards use. */
 		const assessments = lessons
-			.filter(
-				(lesson) => lesson.status !== "draft" && lesson.questionCount > 0,
-			)
+			.filter((lesson) => lesson.status !== "draft" && lesson.questionCount > 0)
 			.sort((a, b) => a.sortOrder - b.sortOrder || a.lessonId - b.lessonId)
 			.map((lesson) => ({ lessonId: lesson.lessonId, title: lesson.title }));
 		const totals = new Map(lessons.map((l) => [l.lessonId, l.questionCount]));
@@ -290,7 +299,10 @@ export class CourseService {
 					moduleId: card.moduleId,
 					title: card.title,
 					assessments: cardAssessments,
-					...rankLeaderboard({ assessments: cardAssessments, students: forStudents }),
+					...rankLeaderboard({
+						assessments: cardAssessments,
+						students: forStudents,
+					}),
 				};
 			});
 
@@ -1074,9 +1086,27 @@ export class CourseService {
 		const mod = await this.modulesRepo.findById(id);
 		if (!mod) throwNotFoundError(ModuleMessages.NOT_FOUND);
 		await this.assertOwnedModuleCourse(mod as any, authData);
+
+		/* @info - The cascade takes every lesson, and each lesson takes its attempts,
+		 * sessions, submissions and progress. Read which lesson holds the work so the
+		 * refusal can name it; the sessions go with the module, so discard them first. */
+		const moduleLessons = await this.lessonWork.moduleLessonRows(id);
+		for (const lesson of moduleLessons) {
+			const summary = studentWorkSummary(await lessonStudentWork([lesson.id]));
+			if (summary) {
+				throwConflictError(
+					LessonMessages.LESSON_HAS_STUDENT_WORK(lesson.title, summary),
+				);
+			}
+		}
+		for (const lesson of moduleLessons) {
+			if (lesson.sessionId) {
+				await this.liveSessions.discardSession(lesson.sessionId);
+			}
+		}
 		const deleted = await this.modulesRepo.softDelete(id);
 		if (!deleted) throwNotFoundError(ModuleMessages.NOT_FOUND);
-		this.log.info(`Module ${id} soft-deleted`);
+		this.log.info(`Module ${id} deleted`);
 	};
 
 	/* Lessons */
@@ -1265,10 +1295,14 @@ export class CourseService {
 		 * this the session row would keep rendering in the calendar and stay
 		 * reachable at /live/s/<id> with its lesson gone. */
 		const sessionId = ((lesson as any).liveSessionId as number | null) ?? null;
+		const summary = studentWorkSummary(
+			await this.lessonWork.lessonStudentWork([id]),
+		);
+		if (summary) throwConflictError(LessonMessages.HAS_STUDENT_WORK(summary));
 		const deleted = await this.lessonsRepo.softDelete(id);
 		if (!deleted) throwNotFoundError(LessonMessages.NOT_FOUND);
 		if (sessionId) await this.liveSessions.discardSession(sessionId);
-		this.log.info(`Lesson ${id} soft-deleted`);
+		this.log.info(`Lesson ${id} deleted`);
 	};
 
 	/* Live Class Meeting Generation */

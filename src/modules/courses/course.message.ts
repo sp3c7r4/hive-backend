@@ -12,7 +12,8 @@ export const ModuleMessages = {
 	REORDERED: "Modules reordered successfully",
 	/* @info - A subset, a duplicate or an id from another course is refused outright:
 	 * accepting it would silently drop or reorder part of the list. */
-	ORDER_MISMATCH: "The order must list every module in this course exactly once.",
+	ORDER_MISMATCH:
+		"The order must list every module in this course exactly once.",
 	UNLOCK_AT_INVALID: "The unlock date must be a valid date",
 };
 
@@ -23,5 +24,14 @@ export const LessonMessages = {
 	DELETED: "Lesson deleted",
 	CREATED: "Lesson created",
 	REORDERED: "Lessons reordered successfully",
-	ORDER_MISMATCH: "The order must list every lesson in this module exactly once.",
+	ORDER_MISMATCH:
+		"The order must list every lesson in this module exactly once.",
+	/* @info - A deleted lesson takes its attempts, sessions, submissions and progress
+	 * with it through the cascade, and the lesson row is the only copy of a student's
+	 * answers. Once there is work, the delete is refused and the dialog says what is
+	 * there, so the counts travel in the message itself. */
+	HAS_STUDENT_WORK: (summary: string) =>
+		`This lesson already holds student work (${summary}). Unpublish the lesson instead of deleting it.`,
+	LESSON_HAS_STUDENT_WORK: (title: string, summary: string) =>
+		`The lesson "${title}" in this module already holds student work (${summary}). Unpublish it instead of deleting the module.`,
 };

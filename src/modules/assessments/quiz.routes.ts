@@ -1,12 +1,16 @@
 import { Hono } from "hono";
-import { JwtService, ZodEngine } from "@/services";
+import { bodyLimit } from "hono/body-limit";
+import { StatusCodes } from "http-status-codes";
+import { sendErrorResponse } from "@/helpers/response/send-response";
 import { requireInstructor } from "@/middlewares/auth";
+import { JwtService, ZodEngine } from "@/services";
 import { QuizController } from "./quiz.controller";
+import { QuizImportMessages } from "./quiz.message";
 import {
 	assessmentAutosaveSchema,
 	assessmentResetSchema,
-	quizSubmissionSchema,
 	createQuizQuestionSchema,
+	quizSubmissionSchema,
 	updateQuizQuestionSchema,
 } from "./quiz.schema";
 
@@ -93,6 +97,48 @@ quizRouter.post(
 	requireInstructor,
 	zod.validate.body(createQuizQuestionSchema),
 	controller.createQuestion,
+);
+
+/* Instructor: preview and import a lesson's questions from a CSV or XLSX file.
+ * Preview writes nothing; both answer the same body shape. */
+
+/** @info - 2 MB of file plus multipart overhead. The service re-checks the file
+ * size exactly; this stops the oversized body from being buffered at all, and runs
+ * before ownership or parse, so a wrong file costs one header comparison. */
+const IMPORT_BODY_LIMIT = 2 * 1024 * 1024 + 8 * 1024;
+const importBodyLimit = bodyLimit({
+	maxSize: IMPORT_BODY_LIMIT,
+	onError: (c) =>
+		sendErrorResponse(
+			c,
+			{ message: QuizImportMessages.TOO_LARGE },
+			StatusCodes.BAD_REQUEST,
+		),
+});
+
+quizRouter.post(
+	"/lessons/:lessonId/questions/import/preview",
+	jwt.validateToken,
+	requireInstructor,
+	importBodyLimit,
+	controller.previewQuestionImport,
+);
+
+quizRouter.post(
+	"/lessons/:lessonId/questions/import",
+	jwt.validateToken,
+	requireInstructor,
+	importBodyLimit,
+	controller.importQuestions,
+);
+
+/* Instructor: the question-import template, generated from the import's own columns.
+ * Registered BEFORE the `:questionId` routes, or `import-template` is read as an id. */
+quizRouter.get(
+	"/questions/import-template",
+	jwt.validateToken,
+	requireInstructor,
+	controller.importTemplate,
 );
 
 quizRouter.get(

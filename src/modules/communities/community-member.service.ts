@@ -9,11 +9,10 @@ import {
 	ne,
 	or,
 } from "drizzle-orm";
-import { TTL } from "@/constants";
 import { config } from "@/config";
+import { TTL } from "@/constants";
 import { getDb } from "@/db/postgres.db";
 import { EmailJobNames } from "@/enums";
-import { CacheService } from "@/services/cache.service";
 import {
 	throwBadRequestError,
 	throwForbiddenError,
@@ -26,13 +25,14 @@ import { MessagingRepository } from "@/modules/messaging/messaging.repository";
 import { payments } from "@/modules/payment/payment.model";
 import { users } from "@/modules/user/user.model";
 import { user_roles } from "@/modules/user/user-role.model";
+import { CacheService } from "@/services/cache.service";
 import { EmailQueueService } from "@/services/queues/email.queue.service";
+import { CommunityMessages } from "./community.message";
 import {
 	communities,
 	communityInvites,
 	communityMembers,
 } from "./community.model";
-import { CommunityMessages } from "./community.message";
 import { CommunityRepository } from "./community.repository";
 
 /* @info - How many invitations one community may send in a day, and the shape an address
@@ -94,12 +94,32 @@ export class CommunityMemberService {
 		const community = await this._resolveCommunity(slug);
 		const db = getDb();
 
+		/* @info - A plain member sees the roster, not the mailing list: no emails,
+		 * and no applicants whose join request is still pending. Owner and admins
+		 * keep both, which is what the manage screen edits. */
+		const [caller] = await db
+			.select({ memberRole: communityMembers.memberRole })
+			.from(communityMembers)
+			.where(
+				and(
+					eq(communityMembers.communityId, community.id),
+					eq(communityMembers.userId, Number(authData.id)),
+				),
+			)
+			.limit(1);
+		const isAdmin =
+			caller?.memberRole === "owner" || caller?.memberRole === "admin";
+
 		const conditions: any[] = [
 			eq(communityMembers.communityId, community.id),
 			isNull(users.deletedAt),
 			/* The owner manages the community — not shown as a member */
 			ne(communityMembers.memberRole, "owner"),
 		];
+
+		if (!isAdmin) {
+			conditions.push(eq(communityMembers.status, "active"));
+		}
 
 		if (params?.status) {
 			conditions.push(eq(communityMembers.status, params.status));
@@ -129,7 +149,7 @@ export class CommunityMemberService {
 				updated_at: communityMembers.updatedAt,
 				firstName: users.firstName,
 				lastName: users.lastName,
-				email: users.email,
+				...(isAdmin ? { email: users.email } : {}),
 				avatarUrl: users.avatarUrl,
 			})
 			.from(communityMembers)
@@ -400,7 +420,7 @@ export class CommunityMemberService {
 					memberName: approvedUser.firstName ?? "",
 					communityName: (community as any).name,
 					/* @info - Emails link to the FRONTEND, never the API origin.
-				 * config.frontendUrl is the validated FRONTEND_URL env. */
+					 * config.frontendUrl is the validated FRONTEND_URL env. */
 					communityLink: `${config.frontendUrl}/dashboard/explore/communities/${(community as any).slug}`,
 				},
 			});
@@ -522,7 +542,6 @@ export class CommunityMemberService {
 		return invite;
 	};
 
-
 	/* @info - Bulk invites are the single invite, many at a time: the same `community_invites`
 	 * row and the same queued email. What is new is that one bad address cannot lose the
 	 * batch, so the answer is per address, and that a community's day is capped (D11). */
@@ -585,11 +604,14 @@ export class CommunityMemberService {
 			for (const candidate of candidates) {
 				if (candidate.outcome !== "invited") continue;
 				if (members.has(candidate.email)) candidate.outcome = "already_member";
-				else if (pending.has(candidate.email)) candidate.outcome = "already_invited";
+				else if (pending.has(candidate.email))
+					candidate.outcome = "already_invited";
 			}
 		}
 
-		const invited = candidates.filter((candidate) => candidate.outcome === "invited");
+		const invited = candidates.filter(
+			(candidate) => candidate.outcome === "invited",
+		);
 
 		if (invited.length > 0) {
 			/* @info - Counted before the writes, so two requests racing cannot both spend the
@@ -668,14 +690,19 @@ export class CommunityMemberService {
 
 	/* ── Join / Leave ────────────────────────────────────────── */
 
-	joinCommunity = async (authData: IAuthData, slug: string, paymentReference?: string) => {
+	joinCommunity = async (
+		authData: IAuthData,
+		slug: string,
+		paymentReference?: string,
+	) => {
 		const community = await this._resolveCommunity(slug);
 		const db = getDb();
 		const userId = Number(authData.id);
 
 		/* @info - Paid-community gate: a success payment for THIS community is required */
 		if ((community as any).price && (community as any).price > 0) {
-			if (!paymentReference) throwBadRequestError("Payment required to join this community");
+			if (!paymentReference)
+				throwBadRequestError("Payment required to join this community");
 			const [paid] = await db
 				.select()
 				.from(payments)
@@ -688,7 +715,8 @@ export class CommunityMemberService {
 					)!,
 				)
 				.limit(1);
-			if (!paid) throwBadRequestError("Valid payment required to join this community");
+			if (!paid)
+				throwBadRequestError("Valid payment required to join this community");
 		}
 		/* Already a member? */
 		const [existingMember] = await db
