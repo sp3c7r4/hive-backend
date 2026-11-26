@@ -1,5 +1,7 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
+import { RelationalRepository } from "@/bases";
 import { getDb } from "@/db/postgres.db";
+import { withTransaction } from "@/helpers";
 import {
 	throwBadRequestError,
 	throwConflictError,
@@ -25,7 +27,11 @@ import { EnrollmentRepository } from "@/modules/enrollments/enrollment.repositor
 import { users } from "@/modules/user/user.model";
 import { serviceLogger } from "@/utils";
 import type { NewQuizQuestion } from "./assessment.model";
-import { assessmentSessions, quizAttempts } from "./assessment.model";
+import {
+	assessmentSessions,
+	quizAttempts,
+	quizQuestions,
+} from "./assessment.model";
 import {
 	type AssessmentStatus,
 	assessmentDeadline,
@@ -601,7 +607,10 @@ export class QuizService {
 				session.submittedAt !== null ||
 				(deadline !== null && new Date() > deadline);
 		} else {
-			const attempts = await this.attempts.findByUserAndLesson(userId, lessonId);
+			const attempts = await this.attempts.findByUserAndLesson(
+				userId,
+				lessonId,
+			);
 			revealExplanations = attempts.length > 0;
 		}
 
@@ -685,9 +694,35 @@ export class QuizService {
 	createQuestion = async (authData: IAuthData, data: NewQuizQuestion) => {
 		await this.assertOwnedLessonCourse(data.lessonId, authData);
 		await this.assertQuestionsEditable(data.lessonId);
-		const question = await this.questions.create(data as any);
+		/* @info - One transaction per write, and the lesson row is the single lock every
+		 * writer of this lesson's positions takes; the bulk import takes the same one. Two
+		 * writers that both read max(sort_order) without it can land on one position. */
+		const question = await withTransaction(async (tx) => {
+			const [parent] = await tx
+				.select({ id: lessons.id })
+				.from(lessons)
+				.where(eq(lessons.id, Number(data.lessonId)))
+				.for("update")
+				.limit(1);
+			if (!parent) throwNotFoundError(LessonMessages.NOT_FOUND);
+
+			const [last] = await tx
+				.select({ sortOrder: quizQuestions.sortOrder })
+				.from(quizQuestions)
+				.where(eq(quizQuestions.lessonId, Number(data.lessonId)))
+				.orderBy(desc(quizQuestions.sortOrder))
+				.limit(1);
+
+			const repo = new RelationalRepository(quizQuestions, tx);
+			return repo.create({
+				...data,
+				/* @info - Last by default: the column default of 0 made every new question tie
+				 * with the first one. */
+				sortOrder: data.sortOrder ?? (last ? Number(last.sortOrder) + 1 : 0),
+			} as any);
+		});
 		/* @info - Quiz content feeds the tutor; re-index the lesson */
-		await this.reindexLesson(question!.lessonId);
+		await this.reindexLesson(question.lessonId);
 		return question;
 	};
 
