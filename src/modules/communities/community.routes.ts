@@ -152,6 +152,16 @@ communityRouter.post(
 	memberController.leaveCommunity,
 );
 
+/* ── Export ────────────────────────────────────────────────── */
+
+/* @info - Declared before `/:slug/feed` and friends keep their own paths; this
+ * one is only `/:slug/export`, so it does not shadow anything. */
+communityRouter.get(
+	"/:slug/export",
+	requireCommunityAdmin,
+	controller.export,
+);
+
 /* ── Feed ──────────────────────────────────────────────────── */
 
 communityRouter.get(
