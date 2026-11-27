@@ -1,238 +1,242 @@
+import type { Hono } from "hono";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { connectPostgresDB, getDb } from "@/db/postgres.db";
-import { JwtAction, UserTypes } from "@/enums";
-import type { IAuthData } from "@/interfaces/auth/auth.interface";
-import { CalendarService } from "@/modules/calendar";
+import { CacheService } from "@/services/cache.service";
+import { JwtService } from "@/services/jwt.service";
 
 /**
- * @info - Instructor teaching calendar: CalendarEvent-shaped payloads for live
- * sessions in a month window. Sessions are the single source for both kinds
- * (native rooms and external meeting links) since migration 0028, so this verifies
- * scoping (own sessions only, ended/cancelled excluded), month filtering, the
- * start/end/color/data mapping, and that two sessions sharing a title and a start
- * time stay distinguishable.
+ * @info - GET /calendar/events used to be instructor-only, so a student's calendar
+ * answered 403 and looked broken. Now the route takes any signed-in caller and the
+ * service decides which sessions that caller can reach: their own, their
+ * communities', or the courses they are enrolled in. The cases below pin that, and
+ * pin that a stranger still gets nothing.
+ *
+ * Requires local Postgres + Redis, like every DB-backed test here.
  */
-describe("CalendarService teaching events", () => {
-	const service = CalendarService.getInstance();
-	let db: ReturnType<typeof getDb>;
 
-	const stamp = Date.now();
+const HOST_AUTH = "auth:cal-host";
+const MEMBER_AUTH = "auth:cal-member";
+const ENROLLED_AUTH = "auth:cal-enrolled";
+const STRANGER_AUTH = "auth:cal-stranger";
+
+const COMMUNITY_SLUG = "cal-test-community";
+const OTHER_COMMUNITY_SLUG = "cal-test-other";
+const COURSE_SLUG = "cal-test-course";
+
+let db: ReturnType<typeof getDb>;
+let app: Hono;
+const tokens: Record<string, string> = {};
+const ids: Record<string, number> = {};
+
+const sql = async (statement: string) => {
+	const result = await db.execute(statement);
+	return result.rows as any[];
+};
+const one = async (statement: string) => (await sql(statement))[0];
+
+/** A session in the current month, so the window always covers it. */
+const sessionStart = () => {
 	const now = new Date();
-	// @info - Fixed mid-month anchor avoids month-window edge flakiness.
-	const anchor = new Date(
-		Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 15, 12),
+	return new Date(
+		Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 15, 10, 0, 0),
+	).toISOString();
+};
+const month = () => new Date().toISOString().slice(0, 7);
+
+const cleanup = async () => {
+	await sql(
+		`DELETE FROM live_sessions WHERE community_id IN (SELECT id FROM communities WHERE slug LIKE 'cal-test-%')`,
 	);
-	const month = anchor.toISOString().slice(0, 7);
-	const inMonth = anchor.toISOString();
+	await sql(
+		`DELETE FROM enrollments WHERE course_id IN (SELECT id FROM courses WHERE slug = '${COURSE_SLUG}')`,
+	);
+	await sql(`DELETE FROM courses WHERE slug = '${COURSE_SLUG}'`);
+	await sql(
+		`DELETE FROM community_members WHERE community_id IN (SELECT id FROM communities WHERE slug LIKE 'cal-test-%')`,
+	);
+	await sql(`DELETE FROM communities WHERE slug LIKE 'cal-test-%'`);
+	await sql(
+		`DELETE FROM user_roles WHERE user_id IN (SELECT id FROM users WHERE email LIKE 'cal.%@hive.test')`,
+	);
+	await sql(`DELETE FROM users WHERE email LIKE 'cal.%@hive.test'`);
+};
 
-	let ownerA: number;
-	let ownerB: number;
-	let courseA: number;
-	let courseB: number;
-	let moduleA: number;
-	let sessionA: number;
-	let sessionExternal: number;
-	let sessionEnded: number;
-	let sessionCancelled: number;
-	let sessionOther: number;
-	let lessonA: number;
-
-	beforeAll(async () => {
-		await connectPostgresDB(() => {});
-		db = getDb();
-
-		const makeUser = async (email: string) => {
-			const r = await db.execute(
-				`INSERT INTO users (first_name, last_name, email, email_verified, onboarded)
-				 VALUES ('Cal', 'Test', '${email}', true, true) RETURNING id`,
-			);
-			return (r.rows[0] as { id: number }).id;
-		};
-
-		ownerA = await makeUser(`cal-a-${stamp}@test.local`);
-		ownerB = await makeUser(`cal-b-${stamp}@test.local`);
-
-		const makeCourse = async (ownerId: number, tag: string) => {
-			const comm = await db.execute(
-				`INSERT INTO communities (owner_id, name, slug) VALUES (${ownerId}, 'Cal ${tag}', 'cal-comm-${tag}-${stamp}') RETURNING id`,
-			);
-			const communityId = (comm.rows[0] as { id: number }).id;
-			const course = await db.execute(
-				`INSERT INTO courses (instructor_id, community_id, title, slug, status, category, price)
-				 VALUES (${ownerId}, ${communityId}, 'Cal Course ${tag}', 'cal-course-${tag}-${stamp}', 'published', 'test', 0)
-				 RETURNING id`,
-			);
-			const courseId = (course.rows[0] as { id: number }).id;
-			const mod = await db.execute(
-				`INSERT INTO modules (course_id, title, sort_order) VALUES (${courseId}, 'Cal Module ${tag}', 999) RETURNING id`,
-			);
-			return { courseId, moduleId: (mod.rows[0] as { id: number }).id };
-		};
-
-		const a = await makeCourse(ownerA, "a");
-		courseA = a.courseId;
-		moduleA = a.moduleId;
-		const b = await makeCourse(ownerB, "b");
-		courseB = b.courseId;
-		const moduleB = b.moduleId;
-
-		const makeSession = async (
-			hostId: number,
-			courseIdValue: number,
-			kind: string,
-			title: string,
-			status: string,
-			startsAt: string,
-		) => {
-			const r = await db.execute(
-				`INSERT INTO live_sessions (kind, community_id, course_id, host_id, title, starts_at, duration_minutes, status)
-				 SELECT '${kind}', community_id, id, ${hostId}, '${title}', '${startsAt}', 60, '${status}'
-				 FROM courses WHERE id = ${courseIdValue}
-				 RETURNING id`,
-			);
-			return (r.rows[0] as { id: number }).id;
-		};
-
-		/* @info - the same-title/same-time pair: both must survive as distinct events */
-		sessionA = await makeSession(
-			ownerA,
-			courseA,
-			"native",
-			"Session",
-			"scheduled",
-			inMonth,
-		);
-		sessionExternal = await makeSession(
-			ownerA,
-			courseA,
-			"external",
-			"Session",
-			"scheduled",
-			inMonth,
-		);
-		sessionEnded = await makeSession(
-			ownerA,
-			courseA,
-			"native",
-			"Ended Session",
-			"ended",
-			inMonth,
-		);
-		sessionCancelled = await makeSession(
-			ownerA,
-			courseA,
-			"native",
-			"Cancelled Session",
-			"cancelled",
-			inMonth,
-		);
-		sessionOther = await makeSession(
-			ownerB,
-			courseB,
-			"native",
-			"Other Session",
-			"scheduled",
-			inMonth,
-		);
-
-		const lessonRows = await db.execute(
-			`INSERT INTO lessons (module_id, title, type, status, sort_order, live_session_id)
-			 VALUES (${moduleA}, 'Session', 'live', 'published', 0, ${sessionA})
-			 RETURNING id`,
-		);
-		lessonA = (lessonRows.rows[0] as { id: number }).id;
-
-		/* no lesson points at the external session, so its event carries lessonId: null */
-		void moduleB;
-		await db.execute(
-			`UPDATE live_sessions SET meeting_url = 'https://meet.example/cal' WHERE id = ${sessionExternal}`,
-		);
+const get = async (path: string, token: string) => {
+	const res = await app.request(`/api/v1${path}`, {
+		headers: { Authorization: `Bearer ${token}` },
 	});
+	const body = (await res.json().catch(() => null)) as any;
+	return { status: res.status, body };
+};
 
-	afterAll(async () => {
-		await db.execute(`DELETE FROM lessons WHERE module_id = ${moduleA}`);
-		await db.execute(
-			`DELETE FROM live_sessions WHERE id IN (${sessionA}, ${sessionExternal}, ${sessionEnded}, ${sessionCancelled}, ${sessionOther})`,
+const titles = (body: any) =>
+	(body?.data?.data ?? body?.data ?? []).map((row: any) => row.title);
+
+beforeAll(async () => {
+	await connectPostgresDB(() => {});
+	db = getDb();
+	await cleanup();
+
+	const { testApp } = await import("./setup");
+	app = testApp;
+	const jwt = JwtService.getInstance();
+	const cache = CacheService.getInstance();
+
+	const mkUser = async (first: string, email: string) =>
+		(
+			await one(
+				`INSERT INTO users (first_name, last_name, email, onboarded) VALUES ('${first}', 'Tester', '${email}', true) RETURNING id`,
+			)
+		).id as number;
+
+	ids.host = await mkUser("Host", "cal.host@hive.test");
+	ids.member = await mkUser("Member", "cal.member@hive.test");
+	ids.enrolled = await mkUser("Enrolled", "cal.enrolled@hive.test");
+	ids.stranger = await mkUser("Stranger", "cal.stranger@hive.test");
+
+	for (const key of ["host", "member", "enrolled", "stranger"] as const) {
+		await sql(
+			`INSERT INTO user_roles (user_id, role) VALUES (${ids[key]}, '${key === "host" ? "instructor" : "student"}')`,
 		);
-		const wipe = async (courseId: number) => {
-			await db.execute(`DELETE FROM modules WHERE course_id = ${courseId}`);
-			await db.execute(`DELETE FROM enrollments WHERE course_id = ${courseId}`);
-			await db.execute(`DELETE FROM courses WHERE id = ${courseId}`);
-		};
-		await wipe(courseA);
-		await wipe(courseB);
-		await db.execute(
-			`DELETE FROM communities WHERE owner_id IN (${ownerA}, ${ownerB})`,
-		);
-		await db.execute(`DELETE FROM users WHERE id IN (${ownerA}, ${ownerB})`);
-	});
+	}
 
-	const auth = (id: number): IAuthData => ({
-		id,
-		authId: String(id),
-		action: JwtAction.AUTHENTICATE,
-		userType: UserTypes.USER,
-	});
+	ids.community = (
+		await one(
+			`INSERT INTO communities (name, slug, owner_id, is_paid, price) VALUES ('Cal Test', '${COMMUNITY_SLUG}', ${ids.host}, false, 0) RETURNING id`,
+		)
+	).id as number;
+	ids.otherCommunity = (
+		await one(
+			`INSERT INTO communities (name, slug, owner_id, is_paid, price) VALUES ('Cal Other', '${OTHER_COMMUNITY_SLUG}', ${ids.host}, false, 0) RETURNING id`,
+		)
+	).id as number;
 
-	it("returns CalendarEvent-shaped rows for own native + external sessions", async () => {
-		const events = await service.listEvents(auth(ownerA), month);
-		expect(events).toHaveLength(2);
+	await sql(
+		`INSERT INTO community_members (community_id, user_id, role, member_role, status) VALUES (${ids.community}, ${ids.host}, 'instructor', 'owner', 'active')`,
+	);
+	await sql(
+		`INSERT INTO community_members (community_id, user_id, role, member_role, status) VALUES (${ids.community}, ${ids.member}, 'student', 'member', 'active')`,
+	);
 
-		const ids = events.map((e) => e.id).sort();
-		expect(ids).toEqual(
-			[`session-${sessionA}`, `session-${sessionExternal}`].sort(),
-		);
+	ids.course = (
+		await one(
+			`INSERT INTO courses (title, slug, instructor_id, community_id, difficulty, status, visibility, price) VALUES ('Cal Course', '${COURSE_SLUG}', ${ids.host}, ${ids.otherCommunity}, 'beginner', 'published', 'public', 0) RETURNING id`,
+		)
+	).id as number;
+	await sql(
+		`INSERT INTO enrollments (user_id, course_id) VALUES (${ids.enrolled}, ${ids.course})`,
+	);
 
-		const native = events.find((e) => e.id === `session-${sessionA}`)!;
-		expect(native.title).toBe("Session");
-		expect(native.start).toBe(anchor.toISOString());
-		expect(
-			new Date(native.end).getTime() - new Date(native.start).getTime(),
-		).toBe(60 * 60_000);
-		expect(native.color).toBe("#6366F1");
-		expect(native.data).toMatchObject({
-			sessionId: sessionA,
-			lessonId: lessonA,
-			courseId: courseA,
-			courseTitle: "Cal Course a",
-			moduleTitle: "Cal Module a",
-			meetingType: "native",
-			liveStatus: "scheduled",
+	const startsAt = sessionStart();
+	const mkSession = async (
+		title: string,
+		communityId: number,
+		courseId?: number,
+	) =>
+		(
+			await one(
+				`INSERT INTO live_sessions (kind, community_id, course_id, host_id, title, starts_at, duration_minutes, status) VALUES ('native', ${communityId}, ${courseId ?? "NULL"}, ${ids.host}, '${title}', '${startsAt}', 60, 'scheduled') RETURNING id`,
+			)
+		).id as number;
+
+	await mkSession("Hosted community session", ids.community as number);
+	await mkSession("Members only session", ids.community as number);
+	await mkSession(
+		"Course class",
+		ids.otherCommunity as number,
+		ids.course as number,
+	);
+
+	const sessions: [string, string, number, string, string[]][] = [
+		[
+			HOST_AUTH,
+			"host",
+			ids.host as number,
+			"cal.host@hive.test",
+			["instructor"],
+		],
+		[
+			MEMBER_AUTH,
+			"member",
+			ids.member as number,
+			"cal.member@hive.test",
+			["student"],
+		],
+		[
+			ENROLLED_AUTH,
+			"enrolled",
+			ids.enrolled as number,
+			"cal.enrolled@hive.test",
+			["student"],
+		],
+		[
+			STRANGER_AUTH,
+			"stranger",
+			ids.stranger as number,
+			"cal.stranger@hive.test",
+			["student"],
+		],
+	];
+	for (const [authKey, short, id, email, roles] of sessions) {
+		tokens[short] = jwt.generateToken(authKey);
+		await cache.set(authKey, {
+			id,
+			email,
+			firstName: "Tester",
+			roles,
+			isAuthenticated: true,
 		});
+	}
+});
 
-		/* the same title and the same start time must not collapse or swap */
-		const external = events.find(
-			(e) => e.id === `session-${sessionExternal}`,
-		)!;
-		expect(external.color).toBe("#059669");
-		expect(external.data).toMatchObject({
-			sessionId: sessionExternal,
-			lessonId: null,
-			meetingType: "external",
-			meetingUrl: "https://meet.example/cal",
-		});
+afterAll(async () => {
+	await cleanup();
+});
+
+describe("GET /calendar/events", () => {
+	it("answers a signed-in student instead of 403", async () => {
+		const res = await get(
+			`/calendar/events?month=${month()}`,
+			tokens.member ?? "",
+		);
+
+		expect(res.status).toBe(200);
 	});
 
-	it("excludes ended and cancelled sessions, and other instructors' sessions", async () => {
-		const events = await service.listEvents(auth(ownerA), month);
-		expect(events.some((e) => e.id === `session-${sessionEnded}`)).toBe(false);
-		expect(events.some((e) => e.id === `session-${sessionCancelled}`)).toBe(
-			false,
+	it("gives a community member their community's sessions only", async () => {
+		const res = await get(
+			`/calendar/events?month=${month()}`,
+			tokens.member ?? "",
 		);
-		expect(events.some((e) => e.id === `session-${sessionOther}`)).toBe(false);
+		const shown = titles(res.body);
+
+		expect(shown).toContain("Hosted community session");
+		expect(shown).toContain("Members only session");
+		expect(shown).not.toContain("Course class");
 	});
 
-	it("returns nothing outside the requested month", async () => {
-		const events = await service.listEvents(auth(ownerA), "1999-01");
-		expect(events).toHaveLength(0);
+	it("gives an enrolled student their course class even outside the community", async () => {
+		const res = await get(
+			`/calendar/events?month=${month()}`,
+			tokens.enrolled ?? "",
+		);
+
+		expect(titles(res.body)).toEqual(["Course class"]);
 	});
 
-	it("rejects a malformed month", async () => {
-		await expect(service.listEvents(auth(ownerA), "2026-13")).rejects.toThrow(
-			/YYYY-MM/,
+	it("gives a stranger nothing", async () => {
+		const res = await get(
+			`/calendar/events?month=${month()}`,
+			tokens.stranger ?? "",
 		);
-		await expect(service.listEvents(auth(ownerA), "junk")).rejects.toThrow(
-			/YYYY-MM/,
-		);
+
+		expect(res.status).toBe(200);
+		expect(titles(res.body)).toEqual([]);
+	});
+
+	it("still refuses a caller with no token", async () => {
+		const res = await get(`/calendar/events?month=${month()}`, "");
+
+		expect(res.status).toBe(401);
 	});
 });

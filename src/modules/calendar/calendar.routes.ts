@@ -1,5 +1,4 @@
 import { Hono } from "hono";
-import { requireInstructor } from "@/middlewares/auth";
 import { JwtService } from "@/services";
 import { CalendarController } from "./calendar.controller";
 
@@ -10,5 +9,9 @@ const controller = CalendarController.getInstance();
 
 calendarRouter.use("*", jwt.validateToken);
 
-/** @info - Teaching calendar: month view + today list for instructors */
-calendarRouter.get("/events", requireInstructor, controller.listEvents);
+/**
+ * @info - Month view + today list for anyone signed in: an instructor gets what they
+ * host, a student gets their communities' and courses' sessions. The service scopes
+ * the rows; the guard only proves there is a caller.
+ */
+calendarRouter.get("/events", controller.listEvents);
