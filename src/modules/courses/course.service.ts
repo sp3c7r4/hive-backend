@@ -1,4 +1,13 @@
-import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import {
+	and,
+	asc,
+	desc,
+	eq,
+	inArray,
+	isNotNull,
+	isNull,
+	sql,
+} from "drizzle-orm";
 import { RelationalRepository } from "@/bases";
 import { getDb } from "@/db/postgres.db";
 import { LessonMeetingType, LessonType, UserRole } from "@/enums";
@@ -652,14 +661,20 @@ export class CourseService {
 	 * lookups per page rather than a join per row or a request per tile, so a page of
 	 * twenty courses costs the same two extra queries as a page of one.
 	 */
-	private attachNames = async <T extends { instructorId?: any; communityId?: any }>(
+	private attachNames = async <
+		T extends { instructorId?: any; communityId?: any },
+	>(
 		rows: T[],
 	) => {
 		const instructorIds = [
-			...new Set(rows.map((r) => Number(r.instructorId)).filter(Number.isFinite)),
+			...new Set(
+				rows.map((r) => Number(r.instructorId)).filter(Number.isFinite),
+			),
 		];
 		const communityIds = [
-			...new Set(rows.map((r) => Number(r.communityId)).filter(Number.isFinite)),
+			...new Set(
+				rows.map((r) => Number(r.communityId)).filter(Number.isFinite),
+			),
 		];
 
 		const [people, places] = await Promise.all([
@@ -1310,6 +1325,17 @@ export class CourseService {
 		const { lessonData, meeting } = splitLessonMeeting(
 			this.pickEditable(data, CourseService.LESSON_EDITABLE) as any,
 		);
+		/* @info - The lesson type is what decides the rules: a quiz can be retaken and
+		 * an assessment cannot, and the certificate gate grades them differently. Once
+		 * a student has answered, a switch between the two would rewrite what their
+		 * past attempt meant, so it is refused rather than applied quietly. */
+		const nextType = (lessonData as { type?: string | null }).type;
+		if (nextType && nextType !== existing!.type) {
+			const work = await lessonStudentWork([id]);
+			if (work.attempts > 0 || work.sessions > 0) {
+				throwConflictError(LessonMessages.TYPE_LOCKED_AFTER_ATTEMPTS);
+			}
+		}
 		/* @info - validate the merged state so clearing a link is impossible without changing type */
 		this.assertDriveLink(
 			lessonData.type ?? existing!.type,

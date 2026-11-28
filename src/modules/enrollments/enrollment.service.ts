@@ -387,17 +387,21 @@ export class EnrollmentService {
 	};
 
 	/**
-	 * @info - Which lessons the certificate gate grades (D25).
+	 * @info - Which lessons the certificate gate grades, and how much of each one
+	 *         counts.
 	 *
-	 *         Every quiz lesson, unchanged, PLUS every assessment lesson whose
-	 *         session for this student is `submitted` or `expired`.
+	 *         Every quiz lesson, unchanged: they are graded from their attempts.
 	 *
-	 *         The session condition is the whole point: autosave writes real
-	 *         `quiz_attempts` rows while a student is still typing, so counting the
-	 *         rows would score a half-finished attempt â€” the certificate would refuse
-	 *         a student whose assessment is still open, or award one for a run they
-	 *         never finished. An open assessment is therefore not "attempted" at all
-	 *         until its session closes, which is also exactly when D9 grades it.
+	 *         Every assessment lesson too, including the ones the student never
+	 *         took. Leaving those out was the bug this replaces: an assessment that
+	 *         was never started (or was started and never submitted on an untimed
+	 *         one) produced no row here, so the gate had nothing to refuse and a
+	 *         certificate could be earned without sitting it.
+	 *
+	 *         An assessment counts ONCE ITS SESSION IS CLOSED (`submitted` or past
+	 *         its deadline), which is also when it is graded. Before that the
+	 *         autosaved `quiz_attempts` rows are a half-typed paper, so they are
+	 *         reported as not attempted rather than scored.
 	 */
 	private _gradedLessons = async (
 		userId: number,
@@ -407,8 +411,23 @@ export class EnrollmentService {
 			type: string | null;
 			title: string | null;
 		}>,
-	) => {
-		const quizzes = lessonRows.filter((lesson) => lesson.type === "quiz");
+	): Promise<
+		Array<{
+			id: number;
+			title: string | null;
+			kind: "quiz" | "assessment";
+			/** False while an assessment's session is still open or was never opened. */
+			graded: boolean;
+		}>
+	> => {
+		const quizzes = lessonRows
+			.filter((lesson) => lesson.type === "quiz")
+			.map((lesson) => ({
+				id: lesson.id,
+				title: lesson.title,
+				kind: "quiz" as const,
+				graded: true,
+			}));
 		const assessments = lessonRows.filter(
 			(lesson) => lesson.type === "assessment",
 		);
@@ -442,7 +461,12 @@ export class EnrollmentService {
 
 		return [
 			...quizzes,
-			...assessments.filter((lesson) => closedIds.has(lesson.id)),
+			...assessments.map((lesson) => ({
+				id: lesson.id,
+				title: lesson.title,
+				kind: "assessment" as const,
+				graded: closedIds.has(lesson.id),
+			})),
 		];
 	};
 
@@ -485,7 +509,12 @@ export class EnrollmentService {
 	 */
 	private _quizInputs = async (
 		userId: number,
-		quizLessons: Array<{ id: number; title: string | null }>,
+		quizLessons: Array<{
+			id: number;
+			title: string | null;
+			kind: "quiz" | "assessment";
+			graded: boolean;
+		}>,
 	): Promise<CertificateQuizInput[]> => {
 		const db = getDb();
 		const inputs: CertificateQuizInput[] = [];
@@ -495,6 +524,23 @@ export class EnrollmentService {
 				.select({ total: count() })
 				.from(quizQuestions)
 				.where(eq(quizQuestions.lessonId, lesson.id));
+
+			/* @info - An assessment whose session is still open reports zero answered:
+			 * its rows are autosave, not a submission, and scoring them would grade a
+			 * paper the student is still writing. */
+			if (!lesson.graded) {
+				inputs.push({
+					lessonId: lesson.id,
+					title:
+						lesson.title?.trim() ||
+						(lesson.kind === "assessment" ? "Assessment" : "Quiz"),
+					totalQuestions: Number(authored?.total ?? 0),
+					correctAnswers: 0,
+					attempted: false,
+				});
+				continue;
+			}
+
 			const [correct] = await db
 				.select({ total: count() })
 				.from(quizAttempts)
@@ -517,7 +563,9 @@ export class EnrollmentService {
 
 			inputs.push({
 				lessonId: lesson.id,
-				title: lesson.title?.trim() || "Quiz",
+				title:
+					lesson.title?.trim() ||
+					(lesson.kind === "assessment" ? "Assessment" : "Quiz"),
 				totalQuestions: Number(authored?.total ?? 0),
 				correctAnswers: Number(correct?.total ?? 0),
 				attempted: Number(attempted?.total ?? 0) > 0,

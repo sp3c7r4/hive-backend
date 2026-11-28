@@ -30,6 +30,8 @@ export const LessonMessages = {
 	 * with it through the cascade, and the lesson row is the only copy of a student's
 	 * answers. Once there is work, the delete is refused and the dialog says what is
 	 * there, so the counts travel in the message itself. */
+	TYPE_LOCKED_AFTER_ATTEMPTS:
+		"Students have already answered this lesson, so its type cannot be changed.",
 	HAS_STUDENT_WORK: (summary: string) =>
 		`This lesson already holds student work (${summary}). Unpublish the lesson instead of deleting it.`,
 	LESSON_HAS_STUDENT_WORK: (title: string, summary: string) =>
