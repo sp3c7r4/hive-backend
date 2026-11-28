@@ -1,0 +1,26 @@
+# @info - The media worker container: LibreOffice, fonts and Node in one image, so
+# deck conversion neither installs LibreOffice on the app host nor shares a
+# process with the certificate worker's Chromium.
+#
+# The env file is mounted rather than handed to `env_file`: the dev env carries a
+# literal "\n" marker line and multi-line PEM keys that compose's own env parser
+# rejects, while dotenvx (what the app loads with) reads them fine.
+#
+# Local runs use scripts/run-media-worker.sh, which writes .env.docker with
+# 127.0.0.1 swapped for the Docker gateway. Production mounts the server's own
+# env file instead.
+services:
+  media-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.media-worker
+    image: hive-media-worker
+    environment:
+      NODE_ENV: ${WORKER_NODE_ENV:-development}
+      MEDIA_WORKER: container
+      SOFFICE_BIN: /usr/lib/libreoffice/program/soffice
+    volumes:
+      - ./${WORKER_ENV_FILE:-.env.docker}:/app/.env.development:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped

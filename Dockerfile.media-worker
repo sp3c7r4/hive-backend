@@ -1,0 +1,48 @@
+# @info - The media worker: the one process that shells out to LibreOffice.
+#
+# Base is the Alpine LibreOffice build the owner asked for, on Alpine 3.24: it
+# carries LibreOffice 25.8 plus its Noto and DejaVu fonts, which is what decides
+# whether a converted deck keeps its typefaces. Alpine 3.24 matters, not 3.17:
+# the app's image pipeline needs musl 1.2.5 or newer, and 3.17 ships 1.2.3.
+#
+# Only the media entry point starts here. The certificate worker (Chromium) and
+# every other queue keep running as PM2 processes, untouched.
+
+# @info - The bundler runs on glibc on purpose: build.ts vendors the embedding
+# model through onnxruntime-node, which ships no musl binary. The bundle is plain
+# JS, so building on Debian and running on Alpine is safe.
+FROM node:24-bookworm-slim AS bundle
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --ignore-scripts
+COPY . .
+RUN npm run build
+
+# @info - Runtime dependencies install against musl, so sharp resolves its musl
+# binary and nothing has to be rebuilt inside the final image.
+FROM node:24-alpine AS deps
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts
+
+FROM libreofficedocker/alpine:3.24
+
+# @info - The same Node major as the API. The base carries a libstdc++ new
+# enough for it, so the binary runs as-is.
+COPY --from=node:24-alpine /usr/local/bin/node /usr/local/bin/node
+
+WORKDIR /app
+ENV NODE_ENV=production \
+    MEDIA_WORKER=container \
+    MEDIA_CONCURRENCY=1 \
+    SOFFICE_BIN=/usr/lib/libreoffice/program/soffice
+
+COPY --from=deps /app/node_modules ./node_modules
+COPY --from=bundle /app/dist ./dist
+COPY package.json ./
+
+# @info - The embedding model is only used by the API's search, never by a media
+# job, so it is not shipped inside this image.
+RUN rm -rf ./dist/models && fc-cache -f >/dev/null 2>&1 || true
+
+CMD ["node", "./dist/init.media-worker.js"]
