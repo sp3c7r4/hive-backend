@@ -1,3 +1,4 @@
+import { type Readable, Transform } from "node:stream";
 import {
 	DeleteObjectCommand,
 	type DeleteObjectCommandOutput,
@@ -31,6 +32,17 @@ interface UploadParams {
 	/** @info - Only meaningful when the bytes are stored raw; a derivative carries
 	 *  its own cache header. */
 	cacheControl?: string;
+}
+
+/** @info - A stream whose length is known, so nothing is buffered in memory: the
+ *  Drive ingest can be gigabytes. */
+interface UploadStreamParams {
+	key: string;
+	body: Readable;
+	contentType: string;
+	contentLength: number;
+	/** Called with the byte count as the body drains, for job progress. */
+	onProgress?: (bytesSent: number) => void;
 }
 
 interface PresignedUploadParams {
@@ -75,6 +87,10 @@ export class StorageService {
 	private constructor() {
 		const clientConfig: S3ClientConfig = {
 			region: config.aws.region,
+			/* @info - Drive hands back chunks smaller than S3's 8 KB minimum, and
+			 * PutObject rejects them (InvalidChunkSizeError). Buffering to 64 KB
+			 * fixes it without adding @aws-sdk/lib-storage. */
+			requestStreamBufferSize: 64 * 1024,
 			credentials: {
 				accessKeyId: config.aws.accessKeyId,
 				secretAccessKey: config.aws.secretAccessKey,
@@ -124,6 +140,67 @@ export class StorageService {
 		const output = await this.client.send(command);
 		return { ...output, key: writtenKey };
 	};
+
+	/** @info - Streams straight to S3. Single-part PutObject caps at 5 GB, which is
+	 *  the limit the media jobs enforce before they start. */
+	uploadStream = async ({
+		key,
+		body,
+		contentType,
+		contentLength,
+		onProgress,
+	}: UploadStreamParams): Promise<{
+		key: string;
+		output: PutObjectCommandOutput;
+	}> => {
+		/* @info - Bytes are counted in a pass-through, never with a `data` listener:
+		 * a listener switches the source to flowing mode and swallows the chunks
+		 * before S3 pipes them, which ended as IncompleteBody ("you did not provide
+		 * the number of bytes specified by Content-Length"). */
+		let sent = 0;
+		const counted = new Transform({
+			transform(chunk: Buffer, _encoding, callback) {
+				sent += chunk.length;
+				onProgress?.(sent);
+				callback(null, chunk);
+			},
+		});
+		/* @info - A failed source must fail the upload with its own reason: `.pipe`
+		 * does not forward errors, so the only symptom was S3 answering
+		 * IncompleteBody ("you did not provide the number of bytes"). */
+		body.on("error", (error) => counted.destroy(error));
+		body.pipe(counted);
+
+		let output: PutObjectCommandOutput;
+		try {
+			output = await this.client.send(
+				new PutObjectCommand({
+					Bucket: this.bucket,
+					Key: key,
+					Body: counted,
+					ContentType: contentType,
+					ContentLength: contentLength,
+				}),
+			);
+		} catch (error: any) {
+			/* @info - S3 only says IncompleteBody; the byte counts are what say
+			 * whether the source stopped short or S3 gave up first. */
+			throw new Error(
+				`Upload failed after ${sent} of ${contentLength} bytes: ${error?.message ?? error}`,
+			);
+		}
+
+		if (contentLength && sent !== contentLength) {
+			throw new Error(
+				`Upload stopped at ${sent} of ${contentLength} bytes. The source closed early.`,
+			);
+		}
+
+		return { key, output };
+	};
+
+	/** @info - The URL a student loads, so no key is ever handed to the browser. */
+	publicUrl = (key: string) => `${config.cdn.url}${key}`;
 
 	generatePresignedUploadUrl = async ({
 		key,

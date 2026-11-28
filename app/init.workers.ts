@@ -6,6 +6,7 @@
  *   npm run start:prod:workers   (production)
  */
 
+import { config } from "@/config";
 import { connectPostgresDB, getDb } from "@/db/postgres.db";
 import { CacheService } from "@/services/cache.service";
 import { BrowserEngine } from "@/services/engine/browser.engine";
@@ -15,6 +16,7 @@ import { EmailWorkerService } from "@/services/workers/email.worker.service";
 import { GradingWorkerService } from "@/services/workers/grading.worker.service";
 import { LessonChunkWorkerService } from "@/services/workers/lesson-chunk.worker.service";
 import { LiveRecordingWorkerService } from "@/services/workers/live-recording.worker.service";
+import { MediaWorkerService } from "@/services/workers/media.worker.service";
 
 // Trigger Redis + Postgres connections (the certificate worker queries the DB)
 CacheService.getInstance();
@@ -30,6 +32,9 @@ connectPostgresDB(async () => {
 	LessonChunkWorkerService.getInstance();
 	GradingWorkerService.getInstance();
 	LiveRecordingWorkerService.getInstance();
+	/* @info - Skipped when the converter container owns media jobs; two consumers
+	 * would let this process pick a pptx job and fail it for a missing LibreOffice. */
+	if (config.mediaWorker !== "container") MediaWorkerService.getInstance();
 
 	// ── Repeating jobs ────────────────────────────────────
 	// The live recording poll (phase 5a): it is the only thing that flips a recording

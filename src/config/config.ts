@@ -40,6 +40,17 @@ export const config = {
 		},
 	},
 	frontendUrl: env.FRONTEND_URL,
+	/* @info - Every link in an email must be absolute and carry a scheme. ROOT_DOMAIN
+	 * is stored as a bare host ("tryhive.app"), and a bare host in an href is a dead
+	 * button in Gmail and Outlook, which is what users were clicking. FRONTEND_URL is
+	 * the app, scheme included, so every person-facing link is built from this. */
+	siteUrl: env.FRONTEND_URL.replace(/\/+$/, ""),
+	deployEnv: env.DEPLOY_ENV,
+	/* @info - "container" = the converter image consumes the media queue. */
+	mediaWorker: env.MEDIA_WORKER,
+	googleDriveRedirectUri:
+		env.GOOGLE_DRIVE_REDIRECT_URI ??
+		`http://localhost:${env.PORT}/api/v1/google-drive/callback`,
 
 	encryption: {
 		key: env.ENCRYPTION_KEY,
