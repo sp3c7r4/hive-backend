@@ -53,8 +53,11 @@ const optionalAuth = async (c: Context, next: Next) => {
 };
 communityRouter.get("/:slug", optionalAuth, controller.getBySlug);
 
-/** @info - Public route: the landing page lists public communities without a token. */
-communityRouter.get("/", controller.list);
+/** @info - Public route: the landing page lists public communities without a token.
+ *          Optional auth, because `scope=mine` reads the caller off `authData`: without
+ *          it the branch falls through to the public list and My Communities shows
+ *          every community on the platform. */
+communityRouter.get("/", optionalAuth, controller.list);
 
 /** @info - All other community routes require auth */
 communityRouter.use("*", jwt.validateToken);

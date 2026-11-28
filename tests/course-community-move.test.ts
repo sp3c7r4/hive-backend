@@ -300,10 +300,18 @@ describe("course → community move", () => {
 
 	it("404 for an archived target, including the caller's own archived community", async () => {
 		await expect(
-			service.moveCourseCommunity(auth(me), courseArchived, otherArchivedCommunity),
+			service.moveCourseCommunity(
+				auth(me),
+				courseArchived,
+				otherArchivedCommunity,
+			),
 		).rejects.toThrow(NotFoundError);
 		await expect(
-			service.moveCourseCommunity(auth(me), courseArchived, ownedArchivedCommunity),
+			service.moveCourseCommunity(
+				auth(me),
+				courseArchived,
+				ownedArchivedCommunity,
+			),
 		).rejects.toThrow(NotFoundError);
 		expect(await courseCommunityId(courseArchived)).toBe(ownedCommunity);
 	});
@@ -478,10 +486,47 @@ describe("course → community move", () => {
 			const row = await db.execute(
 				`SELECT community_id, title FROM courses WHERE id = ${courseRoute}`,
 			);
-			expect(
-				(row.rows[0] as { community_id: number }).community_id,
-			).toBe(memberCommunity);
-			expect((row.rows[0] as { title: string }).title).toBe("Move Route Retitled");
+			expect((row.rows[0] as { community_id: number }).community_id).toBe(
+				memberCommunity,
+			);
+			expect((row.rows[0] as { title: string }).title).toBe(
+				"Move Route Retitled",
+			);
+		});
+	});
+
+	/* @info - The service test above proves the rule, not the wiring. The list
+	 * route reads `scope` off the query string and the user off `authData`, and
+	 * for a while it was registered without optional auth, so scope=mine answered
+	 * with every public community. Only a request catches that. */
+	describe("GET /api/v1/communities?scope=mine", () => {
+		const list = async (token?: string) => {
+			const res = await testApp.request(
+				"/api/v1/communities?scope=mine&limit=100",
+				{
+					headers: token ? { Authorization: `Bearer ${token}` } : {},
+				},
+			);
+			const body = (await res.json()) as {
+				data: { data: { data: { id: number }[] } };
+			};
+			return { status: res.status, ids: body.data.data.data.map((c) => c.id) };
+		};
+
+		it("returns only the caller's communities", async () => {
+			const { status, ids } = await list(
+				JwtService.getInstance().generateToken(String(me)),
+			);
+			expect(status).toBe(200);
+			expect(ids).toContain(ownedCommunity);
+			expect(ids).toContain(memberCommunity);
+			expect(ids).not.toContain(foreignCommunity);
+			expect(ids).not.toContain(pendingCommunity);
+		});
+
+		it("still answers without a token, as the public listing", async () => {
+			const { status } = await list();
+			expect(status).toBe(200);
 		});
 	});
 });
