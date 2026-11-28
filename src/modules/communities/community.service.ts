@@ -23,6 +23,7 @@ import { communities, communityMembers } from "./community.model";
 import { CommunityRepository } from "./community.repository";
 import {
 	countActiveMembers,
+	memberPreviews,
 	withActiveMemberCount,
 } from "./community-member-count";
 import { publishableCommunitiesWhere } from "./community-publish-target";
@@ -228,16 +229,45 @@ export class CommunityService {
 		});
 
 		/* @info - One query for the whole page, counted from community_members. */
-		const counts = await countActiveMembers(
-			result.data.map((c: any) => Number(c.id)),
+		const ids = result.data.map((c: any) => Number(c.id));
+		const counts = await countActiveMembers(ids);
+		/* @info - courses.course_count is maintained by the app, so a community
+		 * seeded straight into SQL keeps claiming zero. Count the published rows
+		 * instead: same page, one query. */
+		const courseRows = ids.length
+			? await db
+					.select({
+						communityId: courses.communityId,
+						total: sql<number>`count(*)::int`,
+					})
+					.from(courses)
+					.where(
+						and(
+							inArray(courses.communityId, ids),
+							isNull(courses.deletedAt),
+							eq(courses.status, "published"),
+						),
+					)
+					.groupBy(courses.communityId)
+			: [];
+		const courseCounts = new Map(
+			courseRows.map((row) => [Number(row.communityId), Number(row.total)]),
 		);
+		/* @info - The faces beside "128 members": two active members per community,
+		 * so a card proves the community is alive without a second request. */
+		const faces = await memberPreviews(ids);
 
 		return {
 			...result,
 			data: result.data.map((c: any) =>
 				toCommunityDto(
 					withPresignedUrl(
-						{ ...c, memberCount: counts.get(Number(c.id)) ?? 0 },
+						{
+							...c,
+							memberCount: counts.get(Number(c.id)) ?? 0,
+							courseCount: courseCounts.get(Number(c.id)) ?? 0,
+							memberPreview: faces.get(Number(c.id)) ?? [],
+						},
 						"coverImageUrl",
 					),
 				),

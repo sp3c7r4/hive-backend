@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { RelationalRepository } from "@/bases";
 import { getDb } from "@/db/postgres.db";
 import { LessonMeetingType, LessonType, UserRole } from "@/enums";
@@ -647,6 +647,60 @@ export class CourseService {
 		return withPresignedUrl(enriched, "coverImageUrl");
 	};
 
+	/**
+	 * @info - A card names the teacher and the community. Both come from two batched
+	 * lookups per page rather than a join per row or a request per tile, so a page of
+	 * twenty courses costs the same two extra queries as a page of one.
+	 */
+	private attachNames = async <T extends { instructorId?: any; communityId?: any }>(
+		rows: T[],
+	) => {
+		const instructorIds = [
+			...new Set(rows.map((r) => Number(r.instructorId)).filter(Number.isFinite)),
+		];
+		const communityIds = [
+			...new Set(rows.map((r) => Number(r.communityId)).filter(Number.isFinite)),
+		];
+
+		const [people, places] = await Promise.all([
+			instructorIds.length
+				? getDb()
+						.select({
+							id: users.id,
+							firstName: users.firstName,
+							lastName: users.lastName,
+						})
+						.from(users)
+						.where(inArray(users.id, instructorIds))
+				: Promise.resolve([] as any[]),
+			communityIds.length
+				? getDb()
+						.select({ id: communities.id, name: communities.name })
+						.from(communities)
+						.where(inArray(communities.id, communityIds))
+				: Promise.resolve([] as any[]),
+		]);
+
+		const nameById = new Map(
+			people.map((p: any) => [
+				Number(p.id),
+				`${p.firstName ?? ""} ${p.lastName ?? ""}`.trim(),
+			]),
+		);
+		const communityById = new Map(
+			places.map((c: any) => [Number(c.id), c.name ?? null]),
+		);
+
+		return rows.map((row) => ({
+			...row,
+			instructorName: nameById.get(Number(row.instructorId)) || null,
+			communityName:
+				row.communityId == null
+					? null
+					: (communityById.get(Number(row.communityId)) ?? null),
+		}));
+	};
+
 	listCourses = async (params?: {
 		page?: number;
 		limit?: number;
@@ -689,9 +743,11 @@ export class CourseService {
 			where: and(...conditions),
 		});
 
+		const named = await this.attachNames(result.data);
+
 		return {
 			...result,
-			data: result.data.map((c) => withPresignedUrl(c, "coverImageUrl")),
+			data: named.map((c) => withPresignedUrl(c, "coverImageUrl")),
 		};
 	};
 
@@ -768,7 +824,8 @@ export class CourseService {
 				.orderBy(desc(courses.updatedAt));
 		}
 
-		return rows.map((c: any) => withPresignedUrl(c, "coverImageUrl"));
+		const named = await this.attachNames(rows);
+		return named.map((c: any) => withPresignedUrl(c, "coverImageUrl"));
 	};
 
 	updateCourse = async (
