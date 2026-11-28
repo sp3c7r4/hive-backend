@@ -21,6 +21,7 @@ import { userCredentials } from "@/models/user.credential.model";
 import { instructorProfiles } from "@/modules/instructor/instructor.model";
 import { parentProfiles } from "@/modules/parent/parent.model";
 import { studentProfiles } from "@/modules/student/student.model";
+import { SessionRegistryService } from "@/modules/user/session-registry.service";
 import { users } from "@/modules/user/user.model";
 import { UserRepository } from "@/modules/user/user.repository";
 import { user_roles } from "@/modules/user/user-role.model";
@@ -31,7 +32,6 @@ import {
 	EncryptionService,
 	JwtService,
 } from "@/services";
-import { SessionRegistryService } from "@/modules/user/session-registry.service";
 import type { ILoginDataWithMetadata, ISignupDataWithMetadata } from "@/shared";
 
 export class AuthService {
@@ -279,9 +279,7 @@ export class AuthService {
 			 * successor back instead of killing the session. Only a token
 			 * whose successor is ALSO gone (really expired / logged out)
 			 * reaches the expired error below. */
-			const rotated = await this.cacheService.redis.get(
-				`rotated:${refreshId}`,
-			);
+			const rotated = await this.cacheService.redis.get(`rotated:${refreshId}`);
 			if (rotated) {
 				const mapped = JSON.parse(rotated) as {
 					refreshToken: string;
@@ -540,7 +538,7 @@ export class AuthService {
 				template: "welcome" as any,
 				locals: {
 					name: (authenticatedUser as any).firstName,
-					dashboardUrl: `${config.server.rootDomain}/dashboard`,
+					dashboardUrl: `${config.siteUrl}/dashboard`,
 				},
 			});
 		}
@@ -674,8 +672,12 @@ export class AuthService {
 		 * user as roleless until the session expires. */
 		const fresh = (await this.userRepo.findById(userId)) as any;
 		if (fresh && authData.authId) {
-			const { passwordHash: _, deleted_at: __, hash: ___, ...sanitized } =
-				fresh;
+			const {
+				passwordHash: _,
+				deleted_at: __,
+				hash: ___,
+				...sanitized
+			} = fresh;
 			await this.cacheService.set(
 				authData.authId,
 				{

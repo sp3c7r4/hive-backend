@@ -290,7 +290,7 @@ export class GoogleOAuthService {
 				},
 				locals: {
 					name: sessionUser.firstName,
-					dashboardUrl: `${config.server.rootDomain}/dashboard`,
+					dashboardUrl: `${config.siteUrl}/dashboard`,
 				},
 				template: EmailTemplates.WELCOME,
 			} as any);

@@ -1,29 +1,29 @@
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { v4 as uuidv4 } from "uuid";
-import { getDb } from "@/db/postgres.db";
 import { config } from "@/config";
-import { withTransaction } from "@/helpers/db.helper";
-import {
-	throwBadRequestError,
-	throwNotFoundError,
-	throwConflictError,
-} from "@/helpers/errors/throw-errors";
-import type { IAuthData } from "@/interfaces/auth/auth.interface";
+import { getDb } from "@/db/postgres.db";
 import {
 	EmailJobNames,
 	EmailTemplates,
 	LedgerTransactionCategory,
 	LedgerTransactionType,
+	NotificationType,
 } from "@/enums";
-import { EmailQueueService } from "@/services/queues/email.queue.service";
-import { instructorBalance, instructorTransaction } from "./ledger.model";
-import { withdrawals, type Withdrawal } from "./payment.model";
-import { users } from "@/modules/user/user.model";
-import { PaystackService } from "./services";
-import { NotificationService } from "@/modules/notifications";
-import { NotificationType } from "@/enums";
 import { BadRequestError } from "@/errors";
+import { withTransaction } from "@/helpers/db.helper";
+import {
+	throwBadRequestError,
+	throwConflictError,
+	throwNotFoundError,
+} from "@/helpers/errors/throw-errors";
+import type { IAuthData } from "@/interfaces/auth/auth.interface";
+import { NotificationService } from "@/modules/notifications";
+import { users } from "@/modules/user/user.model";
+import { EmailQueueService } from "@/services/queues/email.queue.service";
 import { logger } from "@/utils";
+import { instructorBalance, instructorTransaction } from "./ledger.model";
+import { type Withdrawal, withdrawals } from "./payment.model";
+import { PaystackService } from "./services";
 
 /** @info - Minimum withdrawal: ₦1,000 (kobo). */
 export const MIN_WITHDRAWAL_KOBO = 100_000;
@@ -81,7 +81,9 @@ export class WithdrawalService {
 		const { amount } = body;
 
 		if (amount < MIN_WITHDRAWAL_KOBO)
-			throwBadRequestError(`Minimum withdrawal is ₦${MIN_WITHDRAWAL_KOBO / 100}`);
+			throwBadRequestError(
+				`Minimum withdrawal is ₦${MIN_WITHDRAWAL_KOBO / 100}`,
+			);
 
 		const account = await this.getPayoutAccount(userId);
 		/* @info - A real throw (not the helper) so TS narrows `account` below. */
@@ -152,7 +154,9 @@ export class WithdrawalService {
 		/* @info - Guarded with a real throw (not the helper) so TS narrows the
 		 *         code below to a string. */
 		if (!bankCode)
-			throw new BadRequestError("Select a bank and enter a 10-digit account number");
+			throw new BadRequestError(
+				"Select a bank and enter a 10-digit account number",
+			);
 
 		const resolved = await this.paystack.resolveAccountNumber(
 			accountNumber,
@@ -278,7 +282,10 @@ export class WithdrawalService {
 		return { removed: true };
 	};
 
-	listMine = async (authData: IAuthData, params?: { page?: number; limit?: number }) => {
+	listMine = async (
+		authData: IAuthData,
+		params?: { page?: number; limit?: number },
+	) => {
 		const db = getDb();
 		const page = Math.max(1, Number(params?.page) || 1);
 		const limit = Math.max(1, Math.min(Number(params?.limit) || 30, 100));
@@ -294,7 +301,11 @@ export class WithdrawalService {
 		return { items: rows, meta: { page, limit } };
 	};
 
-	listAdmin = async (params?: { status?: string; page?: number; limit?: number }) => {
+	listAdmin = async (params?: {
+		status?: string;
+		page?: number;
+		limit?: number;
+	}) => {
 		const db = getDb();
 		const page = Math.max(1, Number(params?.page) || 1);
 		const limit = Math.max(1, Math.min(Number(params?.limit) || 30, 100));
@@ -323,7 +334,7 @@ export class WithdrawalService {
 			})
 			.from(withdrawals)
 			.innerJoin(users, eq(withdrawals.instructorId, users.id))
-			.where(where.length ? and(...where) : undefined as any)
+			.where(where.length ? and(...where) : (undefined as any))
 			.orderBy(desc(withdrawals.requestedAt))
 			.limit(limit)
 			.offset((page - 1) * limit);
@@ -366,8 +377,7 @@ export class WithdrawalService {
 		}
 
 		try {
-			const bankCode =
-				w!.bankCode ?? (await this.bankCodeFor(w!.bankName));
+			const bankCode = w!.bankCode ?? (await this.bankCodeFor(w!.bankName));
 			/* @info - No bank, no payout: a guessed code silently pays the wrong
 			 *         destination, so fail the row and refund the hold instead. */
 			if (!bankCode) {
@@ -411,11 +421,7 @@ export class WithdrawalService {
 	/** @info - Post-transfer bookkeeping, shared by the real and the suppressed
 	 *         path so a non-prod row is indistinguishable from a prod one apart
 	 *         from its note: status, lifetime-withdrawn, instructor notice. */
-	private settle = async (
-		w: Withdrawal,
-		status: string,
-		note?: string,
-	) => {
+	private settle = async (w: Withdrawal, status: string, note?: string) => {
 		const db = getDb();
 		await db
 			.update(withdrawals)
@@ -498,7 +504,12 @@ export class WithdrawalService {
 			.where(eq(users.id, userId))
 			.limit(1);
 
-		if (!row?.bankName || !row.bankCode || !row.accountNumber || !row.accountName)
+		if (
+			!row?.bankName ||
+			!row.bankCode ||
+			!row.accountNumber ||
+			!row.accountName
+		)
 			return null;
 
 		return {
@@ -604,7 +615,7 @@ export class WithdrawalService {
 						month: "long",
 						year: "numeric",
 					}),
-					dashboardUrl: `${config.server.rootDomain}/dashboard/earnings`,
+					dashboardUrl: `${config.siteUrl}/dashboard/earnings`,
 				},
 				/* @info - One email per withdrawal, even if approve is retried. */
 				idempotencyKey: `withdrawal-processed:${w.id}`,

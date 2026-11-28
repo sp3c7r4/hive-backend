@@ -421,7 +421,7 @@ export class CommunityMemberService {
 					communityName: (community as any).name,
 					/* @info - Emails link to the FRONTEND, never the API origin.
 					 * config.frontendUrl is the validated FRONTEND_URL env. */
-					communityLink: `${config.frontendUrl}/dashboard/explore/communities/${(community as any).slug}`,
+					communityLink: `${config.siteUrl}/dashboard/explore/communities/${(community as any).slug}`,
 				},
 			});
 		}
@@ -534,7 +534,7 @@ export class CommunityMemberService {
 				inviteeName: "",
 				communityName: (community as any).name,
 				inviterName: authData.firstName ?? "Someone",
-				inviteLink: `${config.frontendUrl}/join?community=${(community as any).slug}`,
+				inviteLink: `${config.siteUrl}/join?community=${(community as any).slug}`,
 				/* @info - Emails link to the FRONTEND, never the API origin. */
 			},
 		});
@@ -652,7 +652,7 @@ export class CommunityMemberService {
 						inviteeName: "",
 						communityName: (community as any).name,
 						inviterName: authData.firstName ?? "Someone",
-						inviteLink: `${config.frontendUrl}/join?community=${(community as any).slug}`,
+						inviteLink: `${config.siteUrl}/join?community=${(community as any).slug}`,
 					},
 				});
 			}

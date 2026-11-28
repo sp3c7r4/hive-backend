@@ -4,26 +4,24 @@
  * (the sole path from suggestion to a student-visible grade), batch
  * orchestration, review listing, and the instructor ownership guard.
  */
-import { and, eq, gt, isNull, inArray, or, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
 import { z } from "zod";
-import { getDb } from "@/db/postgres.db";
 import { config } from "@/config";
-import { logger } from "@/utils";
+import { getDb } from "@/db/postgres.db";
+import { EmailJobNames } from "@/enums";
 import {
 	throwBadRequestError,
 	throwForbiddenError,
 	throwNotFoundError,
 } from "@/helpers/errors/throw-errors";
-import { EmailQueueService } from "@/services";
-import { EmailJobNames } from "@/enums";
-import { GradingService } from "@/services/ai/grading.service";
-import { GradingQueueService } from "@/services/queues/grading.queue.service";
-import { GradingPubSubService } from "@/services/engine/grading-pubsub.service";
-import {
-	assignmentSubmissions,
-} from "@/modules/assessments/assessment.model";
-import { lessons, modules, courses } from "@/modules/courses/course.model";
+import { assignmentSubmissions } from "@/modules/assessments/assessment.model";
+import { courses, lessons, modules } from "@/modules/courses/course.model";
 import { users } from "@/modules/user/user.model";
+import { EmailQueueService } from "@/services";
+import { GradingService } from "@/services/ai/grading.service";
+import { GradingPubSubService } from "@/services/engine/grading-pubsub.service";
+import { GradingQueueService } from "@/services/queues/grading.queue.service";
+import { logger } from "@/utils";
 import { aiGradingLogs, gradingBatches } from "./ai-grading.model";
 
 export const suggestGradeSchema = z.object({
@@ -65,10 +63,16 @@ export class AiGradingService {
 	}
 
 	/** @info - Instructor owns the course this lesson belongs to */
-	private assertLessonOwner = async (instructorId: number, lessonId: number) => {
+	private assertLessonOwner = async (
+		instructorId: number,
+		lessonId: number,
+	) => {
 		const db = getDb();
 		const [row] = await db
-			.select({ courseId: modules.courseId, instructorId: courses.instructorId })
+			.select({
+				courseId: modules.courseId,
+				instructorId: courses.instructorId,
+			})
 			.from(lessons)
 			.innerJoin(modules, eq(lessons.moduleId, modules.id))
 			.innerJoin(courses, eq(modules.courseId, courses.id))
@@ -76,12 +80,17 @@ export class AiGradingService {
 			.limit(1);
 		if (!row) throwNotFoundError("Lesson not found");
 		if (row!.instructorId !== instructorId) {
-			throwForbiddenError("You can only grade submissions in your own courses.");
+			throwForbiddenError(
+				"You can only grade submissions in your own courses.",
+			);
 		}
 		return row!.courseId;
 	};
 
-	private assertCourseOwner = async (instructorId: number, courseId: number) => {
+	private assertCourseOwner = async (
+		instructorId: number,
+		courseId: number,
+	) => {
 		const db = getDb();
 		const [row] = await db
 			.select({ instructorId: courses.instructorId })
@@ -90,7 +99,9 @@ export class AiGradingService {
 			.limit(1);
 		if (!row) throwNotFoundError("Course not found");
 		if (row!.instructorId !== instructorId) {
-			throwForbiddenError("You can only review submissions in your own courses.");
+			throwForbiddenError(
+				"You can only review submissions in your own courses.",
+			);
 		}
 	};
 
@@ -149,7 +160,9 @@ export class AiGradingService {
 						r.aiSuggestedAt === null,
 				);
 		if (eligible.length === 0) {
-			throwBadRequestError("Nothing to grade: every selection is already graded.");
+			throwBadRequestError(
+				"Nothing to grade: every selection is already graded.",
+			);
 		}
 
 		const [batch] = await db
@@ -298,7 +311,7 @@ export class AiGradingService {
 					score,
 					maxScore,
 					feedback: feedback ?? "",
-					dashboardUrl: `${config.server.rootDomain}/dashboard`,
+					dashboardUrl: `${config.siteUrl}/dashboard`,
 				},
 			});
 		}

@@ -1,19 +1,22 @@
 import { eq } from "drizzle-orm";
+import { RelationalRepository } from "@/bases/repositories";
 import { config } from "@/config";
+import { user_roles, users } from "@/db/postgres.schema";
 import { EmailJobNames } from "@/enums";
-import { withPresignedUrl } from "@/helpers/storage.helper";
 import { throwBadRequestError, throwNotFoundError } from "@/helpers/errors";
+import { withPresignedUrl } from "@/helpers/storage.helper";
 import type { IAuthData } from "@/interfaces";
+import { instructorProfiles } from "@/modules/instructor/instructor.model";
+import {
+	parentChildLinks,
+	parentProfiles,
+} from "@/modules/parent/parent.model";
+import { studentProfiles } from "@/modules/student/student.model";
 import { UserRepository } from "@/modules/user/user.repository";
 import { UserRoleRepository } from "@/modules/user/user-role.repository";
-import { user_roles, users } from "@/db/postgres.schema";
-import { instructorProfiles } from "@/modules/instructor/instructor.model";
-import { studentProfiles } from "@/modules/student/student.model";
-import { parentProfiles, parentChildLinks } from "@/modules/parent/parent.model";
-import { RelationalRepository } from "@/bases/repositories";
+import { CacheService } from "@/services/cache.service";
 import { EncryptionService } from "@/services/encryption.service";
 import { EmailQueueService } from "@/services/queues/email.queue.service";
-import { CacheService } from "@/services/cache.service";
 
 export class UserService {
 	private static instance: UserService;
@@ -77,12 +80,17 @@ export class UserService {
 
 		const updated = await this.userRepo.update(userId, updates as any);
 
-		const roles = await this.userRoleRepo.findMany(eq(user_roles.userId, userId));
+		const roles = await this.userRoleRepo.findMany(
+			eq(user_roles.userId, userId),
+		);
 
-		return withPresignedUrl<any>({
-			...updated,
-			roles: roles.map((r) => r.role),
-		}, "avatarUrl");
+		return withPresignedUrl<any>(
+			{
+				...updated,
+				roles: roles.map((r) => r.role),
+			},
+			"avatarUrl",
+		);
 	};
 
 	onboard = async (authData: IAuthData, data: Record<string, any>) => {
@@ -92,12 +100,18 @@ export class UserService {
 		if (!user) throwNotFoundError("User not found.");
 		if (user!.onboarded) throwBadRequestError("User already onboarded.");
 
-		const userRoles = await this.userRoleRepo.findMany(eq(user_roles.userId, userId));
+		const userRoles = await this.userRoleRepo.findMany(
+			eq(user_roles.userId, userId),
+		);
 		const primaryRole = userRoles[0]?.role;
-		if (!primaryRole) throwBadRequestError("No role assigned. Please select a role first.");
+		if (!primaryRole)
+			throwBadRequestError("No role assigned. Please select a role first.");
 
 		/* Merge notification preferences */
-		const existingPrefs = ((user as any).preferences ?? {}) as Record<string, any>;
+		const existingPrefs = ((user as any).preferences ?? {}) as Record<
+			string,
+			any
+		>;
 		if (data.notifications) {
 			existingPrefs.notifications = {
 				...existingPrefs.notifications,
@@ -115,7 +129,8 @@ export class UserService {
 		/* @info - Clamped, not validated: /user/onboard reads raw formData with no
 		 *         zod schema, so an over-long title would otherwise reach a
 		 *         VARCHAR(120) column and fail the whole signup. */
-		if (data.title !== undefined) userUpdates.title = String(data.title).slice(0, 120);
+		if (data.title !== undefined)
+			userUpdates.title = String(data.title).slice(0, 120);
 
 		await this.userRepo.update(userId, userUpdates as any);
 
@@ -136,7 +151,9 @@ export class UserService {
 			}
 		} else if (primaryRole === "parent") {
 			if (data.childEmail) {
-				const child = await this.userRepo.findOne(eq(users.email, data.childEmail));
+				const child = await this.userRepo.findOne(
+					eq(users.email, data.childEmail),
+				);
 				if (child) {
 					await new RelationalRepository(parentChildLinks).create({
 						parentId: userId,
@@ -156,9 +173,11 @@ export class UserService {
 							childName: child.firstName,
 							childEmail: child.email,
 							linkedAt: new Date().toLocaleDateString("en-US", {
-								year: "numeric", month: "long", day: "numeric",
+								year: "numeric",
+								month: "long",
+								day: "numeric",
 							}),
-							dashboardUrl: `${config.server.rootDomain}/dashboard`,
+							dashboardUrl: `${config.siteUrl}/dashboard`,
 						},
 					});
 				} else {
@@ -178,7 +197,7 @@ export class UserService {
 							isActive: false,
 							parentName: user!.firstName,
 							childEmail: data.childEmail,
-							dashboardUrl: `${config.server.rootDomain}/dashboard`,
+							dashboardUrl: `${config.siteUrl}/dashboard`,
 						},
 					});
 				}
@@ -186,17 +205,24 @@ export class UserService {
 		}
 
 		const updatedUser = await this.userRepo.findById(userId);
-		const roles = await this.userRoleRepo.findMany(eq(user_roles.userId, userId));
+		const roles = await this.userRoleRepo.findMany(
+			eq(user_roles.userId, userId),
+		);
 
-		return withPresignedUrl<any>({
-			...updatedUser,
-			roles: roles.map((r) => r.role),
-		}, "avatarUrl");
+		return withPresignedUrl<any>(
+			{
+				...updatedUser,
+				roles: roles.map((r) => r.role),
+			},
+			"avatarUrl",
+		);
 	};
 
 	updateAvatar = async (authData: IAuthData, avatarKey: string) => {
 		const userId = Number(authData.id);
-		const updated = await this.userRepo.update(userId, { avatarUrl: avatarKey } as any);
+		const updated = await this.userRepo.update(userId, {
+			avatarUrl: avatarKey,
+		} as any);
 		if (!updated) throwNotFoundError("User not found.");
 
 		/* Update cached session so avatar is reflected immediately */
@@ -205,7 +231,11 @@ export class UserService {
 		return withPresignedUrl<any>(updated, "avatarUrl");
 	};
 
-	updatePassword = async (authData: IAuthData, currentPassword: string, newPassword: string) => {
+	updatePassword = async (
+		authData: IAuthData,
+		currentPassword: string,
+		newPassword: string,
+	) => {
 		const userId = Number(authData.id);
 		const user = await this.userRepo.findById(userId);
 		if (!user) throwNotFoundError("User not found.");
@@ -237,9 +267,13 @@ export class UserService {
 		} else if (action === "delete") {
 			await this.userRepo.update(userId, { deletedAt: new Date() } as any);
 		} else if (action === "restore") {
-			await this.userRepo.update(userId, { deletedAt: null, suspendedAt: null } as any, {
-				includeDeleted: true,
-			});
+			await this.userRepo.update(
+				userId,
+				{ deletedAt: null, suspendedAt: null } as any,
+				{
+					includeDeleted: true,
+				},
+			);
 		} else {
 			throwBadRequestError("Unknown action");
 		}
@@ -280,7 +314,11 @@ export class UserService {
 			let cursor = "0";
 			do {
 				const [nextCursor, keys] = await this.cacheService.redis.scan(
-					cursor, "MATCH", pattern, "COUNT", 100,
+					cursor,
+					"MATCH",
+					pattern,
+					"COUNT",
+					100,
 				);
 				cursor = nextCursor;
 				if (keys.length > 0) await this.cacheService.redis.del(...keys);
@@ -297,7 +335,11 @@ export class UserService {
 		let cursor = "0";
 		do {
 			const [nextCursor, keys] = await this.cacheService.redis.scan(
-				cursor, "MATCH", authPattern, "COUNT", 100,
+				cursor,
+				"MATCH",
+				authPattern,
+				"COUNT",
+				100,
 			);
 			cursor = nextCursor;
 			const toDelete = keys.filter((k) => k !== currentAuthKey);
@@ -309,7 +351,11 @@ export class UserService {
 		cursor = "0";
 		do {
 			const [nextCursor, keys] = await this.cacheService.redis.scan(
-				cursor, "MATCH", refreshPattern, "COUNT", 100,
+				cursor,
+				"MATCH",
+				refreshPattern,
+				"COUNT",
+				100,
 			);
 			cursor = nextCursor;
 			for (const key of keys) {
@@ -325,14 +371,13 @@ export class UserService {
 		const userId = Number(authData.id);
 
 		/* @info - Upsert the instructor profile row carrying the signature */
-		const existing = await new RelationalRepository(
-			instructorProfiles,
-		).findOne(eq(instructorProfiles.userId, userId));
+		const existing = await new RelationalRepository(instructorProfiles).findOne(
+			eq(instructorProfiles.userId, userId),
+		);
 		if (existing) {
-			await new RelationalRepository(instructorProfiles).update(
-				existing.id,
-				{ signatureUrl: signatureKey } as any,
-			);
+			await new RelationalRepository(instructorProfiles).update(existing.id, {
+				signatureUrl: signatureKey,
+			} as any);
 		} else {
 			await new RelationalRepository(instructorProfiles).create({
 				userId,
@@ -345,5 +390,4 @@ export class UserService {
 			"signatureUrl",
 		);
 	};
-
 }
