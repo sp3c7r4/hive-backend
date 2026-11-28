@@ -50,6 +50,41 @@ services:
       retries: 5
       start_period: 10s
 
+  # @info - The media worker: Drive copies and deck conversion. It runs the same
+  # image as production, so `docker compose -f docker-compose.dev.yml up -d`
+  # starts the whole stack and nothing has to be launched by hand.
+  #
+  # The env file is mounted outside /app and rewritten at start (127.0.0.1 is the
+  # container itself, the host stack is on the Docker gateway). Copying it into
+  # /app keeps the mounted dev env untouched.
+  media-worker:
+    container_name: hive-media-worker
+    build:
+      context: .
+      dockerfile: Dockerfile.media-worker
+    image: hive-media-worker
+    restart: unless-stopped
+    depends_on:
+      database:
+        condition: service_healthy
+      cache:
+        condition: service_healthy
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      NODE_ENV: development
+      MEDIA_WORKER: container
+      SOFFICE_BIN: /usr/lib/libreoffice/program/soffice
+    volumes:
+      - ./${WORKER_ENV_FILE:-.env.development}:/run/env/.env.development:ro
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >
+        sed 's/127\.0\.0\.1/host.docker.internal/g; s/localhost/host.docker.internal/g'
+        /run/env/.env.development > /app/.env.development
+        && exec node ./dist/init.media-worker.js
+
   # @info - Dev only: expose the local backend (port 5000) to the web
   # via Cloudflare tunnel. Opt in with: --profile dev
   edge-endpoint:
