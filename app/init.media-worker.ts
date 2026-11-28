@@ -1,13 +1,12 @@
 /**
  * Media worker entry point: the media queue alone, in its own process.
  *
- * Why separate: `pptx_convert` shells out to LibreOffice, which the API host and
- * the main worker do not install. This entry is what the converter container
- * runs, so the conversion dependency stays inside that image and the certificate
- * worker's Chromium never has to share it.
+ * Why separate: a Drive copy is a long upload that should not share a process
+ * with the API's requests or the certificate worker's Chromium, and the deploy
+ * already starts this entry as its own container.
  *
  * Run via:
- *   npm run start:dev:media        (development, needs LibreOffice on PATH)
+ *   npm run start:dev:media        (development)
  *   npm run start:prod:media       (production, inside the image)
  *
  * Exactly one process may consume the media queue. Set MEDIA_WORKER=container so

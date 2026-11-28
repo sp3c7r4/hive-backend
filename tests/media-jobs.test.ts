@@ -282,34 +282,16 @@ describe("POST /lessons/:id/drive-source", () => {
 	});
 });
 
-describe("POST /lessons/:id/convert-deck", () => {
-	it("refuses a lesson with no deck", async () => {
-		const res = await post(
-			`/lessons/${ids.lesson}/convert-deck`,
-			tokens.owner ?? "",
-		);
-
-		expect(res.status).toBe(400);
-		expect(JSON.stringify(res.body)).toContain("no PowerPoint file");
-	});
-
-	it("still starts a job under a name that is not a Drive id", async () => {
-		const res = await post(
-			`/lessons/${ids.deck}/convert-deck`,
-			tokens.owner ?? "",
-		);
-
-		expect(res.status).toBe(200);
-		const jobId = res.body.data.data.jobId as string;
-		createdJobs.push(jobId);
-		expect(jobId).toBe(`lesson:${ids.deck}:pptx_convert`);
-		expect((await lessonRow(ids.deck as number)).media_job_id).toBe(jobId);
-	});
-});
-
 describe("GET /media-jobs/:id", () => {
 	it("answers the caller's own job with the shared vocabulary", async () => {
-		const jobId = `lesson:${ids.deck}:pptx_convert`;
+		const { MediaQueueService: QueueService } = await import(
+			"@/services/queues/media.queue.service"
+		);
+		const { JobNames } = await import("@/enums");
+		const jobId = QueueService.jobId(
+			ids.lesson as number,
+			JobNames.DRIVE_INGEST,
+		);
 		const res = await get(`/media-jobs/${jobId}`, tokens.owner ?? "");
 		const status = res.body.data.data;
 
@@ -318,14 +300,9 @@ describe("GET /media-jobs/:id", () => {
 		/* @info - Only the vocabulary is asserted, not one state: whether a worker
 		 * is running decides how far the job has gone, and the answer has to be
 		 * valid either way. */
-		expect([
-			"queued",
-			"downloading",
-			"converting",
-			"uploading",
-			"done",
-			"failed",
-		]).toContain(status.state);
+		expect(["queued", "downloading", "uploading", "done", "failed"]).toContain(
+			status.state,
+		);
 		expect(status.percent === null || typeof status.percent === "number").toBe(
 			true,
 		);
@@ -335,7 +312,14 @@ describe("GET /media-jobs/:id", () => {
 	});
 
 	it("answers 404 for someone else's job", async () => {
-		const jobId = `lesson:${ids.deck}:pptx_convert`;
+		const { MediaQueueService: QueueService } = await import(
+			"@/services/queues/media.queue.service"
+		);
+		const { JobNames } = await import("@/enums");
+		const jobId = QueueService.jobId(
+			ids.lesson as number,
+			JobNames.DRIVE_INGEST,
+		);
 		const res = await get(`/media-jobs/${jobId}`, tokens.other ?? "");
 
 		expect(res.status).toBe(404);
@@ -366,9 +350,6 @@ describe("the queue id", () => {
 
 		expect(QueueService.jobId(42, JobNames.DRIVE_INGEST)).toBe(
 			"lesson:42:drive_ingest",
-		);
-		expect(QueueService.jobId(42, JobNames.PPTX_CONVERT)).toBe(
-			"lesson:42:pptx_convert",
 		);
 	});
 });

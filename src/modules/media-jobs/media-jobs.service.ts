@@ -65,7 +65,6 @@ export class MediaJobService {
 			.select({
 				id: lessons.id,
 				moduleId: lessons.moduleId,
-				pptxUrl: lessons.pptxUrl,
 				videoUrl: lessons.videoUrl,
 			})
 			.from(lessons)
@@ -137,26 +136,6 @@ export class MediaJobService {
 		return { jobId, state: "queued" as const };
 	};
 
-	startPptxConvert = async (lessonId: number, authData: IAuthData) => {
-		const lesson = await this.ownedLesson(lessonId, authData);
-		const sourceUrl =
-			lesson.pptxUrl ?? throwBadRequestError(MediaJobMessages.NO_DECK);
-
-		const { jobId } = await this.queue.enqueue(
-			JobNames.PPTX_CONVERT,
-			lesson.id,
-			{
-				lessonId: lesson.id,
-				ownerId: Number(authData.id),
-				sourceUrl,
-			},
-		);
-
-		await this.markJob(lesson.id, { mediaSource: "pptx", mediaJobId: jobId });
-
-		return { jobId, state: "queued" as const };
-	};
-
 	/** @info - Owner-only: another user's job answers exactly like a missing one. */
 	status = async (jobId: string, authData: IAuthData) => {
 		const job = await this.queue.findJob(jobId);
@@ -169,19 +148,17 @@ export class MediaJobService {
 
 		/* @info - A finished job answers with the URL it wrote, so the drawer can
 		 * play the copy without a second round trip to the curriculum. */
-		return { ...payload, url: await this.writtenUrl(job.name, job.data.lessonId) };
+		return { ...payload, url: await this.writtenUrl(job.data.lessonId) };
 	};
 
-	private writtenUrl = async (name: string, lessonId: number) => {
+	private writtenUrl = async (lessonId: number) => {
 		const rows = await getDb()
-			.select({ videoUrl: lessons.videoUrl, pdfUrl: lessons.pdfUrl })
+			.select({ videoUrl: lessons.videoUrl })
 			.from(lessons)
 			.where(eq(lessons.id, Number(lessonId)))
 			.limit(1);
 
-		const row = rows[0];
-		if (!row) return null;
-		return name === "pptx_convert" ? row.pdfUrl : row.videoUrl;
+		return rows[0]?.videoUrl ?? null;
 	};
 
 	private markJob = async (
@@ -205,17 +182,6 @@ export class MediaJobService {
 		await db
 			.update(lessons)
 			.set({ videoUrl, mediaJobId: null, mediaSource: "drive" })
-			.where(and(eq(lessons.id, lessonId), eq(lessons.mediaJobId, mediaJobId)));
-	};
-
-	finishConvert = async (
-		lessonId: number,
-		mediaJobId: string,
-		pdfUrl: string,
-	) => {
-		await getDb()
-			.update(lessons)
-			.set({ pdfUrl, mediaJobId: null, mediaSource: "pptx" })
 			.where(and(eq(lessons.id, lessonId), eq(lessons.mediaJobId, mediaJobId)));
 	};
 

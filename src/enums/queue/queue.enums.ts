@@ -16,7 +16,6 @@ export enum JobNames {
 	GRADE_SUBMISSION = "grade-submission-job",
 	POLL_LIVE_RECORDINGS = "poll-live-recordings-job",
 	DRIVE_INGEST = "drive_ingest",
-	PPTX_CONVERT = "pptx_convert",
 }
 
 export enum EmailJobNames {

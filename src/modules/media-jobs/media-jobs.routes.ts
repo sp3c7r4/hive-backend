@@ -18,12 +18,6 @@ mediaJobsRouter.post(
 	zod.validate.body(driveSourceSchema),
 	controller.driveSource,
 );
-mediaJobsRouter.post(
-	"/lessons/:lessonId/convert-deck",
-	jwt.validateToken,
-	requireInstructor,
-	controller.convertDeck,
-);
 mediaJobsRouter.get("/media-jobs/:id", jwt.validateToken, controller.status);
 mediaJobsRouter.get(
 	"/media-jobs/:id/stream",

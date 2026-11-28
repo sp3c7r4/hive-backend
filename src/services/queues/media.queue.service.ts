@@ -14,19 +14,11 @@ export interface MediaJobData {
 	mimeType?: string;
 	/** Bytes, read from Drive metadata when the job was created. */
 	size?: number;
-	/** PPTX convert only. */
-	sourceUrl?: string;
 }
 
 /** What a job reports while it runs. `percent` is absent when no total is known. */
 export interface MediaProgress {
-	state:
-		| "queued"
-		| "downloading"
-		| "converting"
-		| "uploading"
-		| "done"
-		| "failed";
+	state: "queued" | "downloading" | "uploading" | "done" | "failed";
 	percent?: number;
 	message?: string;
 }
@@ -50,7 +42,7 @@ export class MediaQueueService extends BaseQueueService<MediaJobData> {
 	 * the same lesson collides with the running job, so no query has to look first.
 	 */
 	enqueue = async (
-		kind: JobNames.DRIVE_INGEST | JobNames.PPTX_CONVERT,
+		kind: JobNames.DRIVE_INGEST,
 		lessonId: number,
 		data: MediaJobData,
 	) => {
@@ -71,10 +63,8 @@ export class MediaQueueService extends BaseQueueService<MediaJobData> {
 		return { jobId: job.id ?? jobId };
 	};
 
-	static jobId = (
-		lessonId: number,
-		kind: JobNames.DRIVE_INGEST | JobNames.PPTX_CONVERT,
-	) => `lesson:${lessonId}:${kind}`;
+	static jobId = (lessonId: number, kind: JobNames.DRIVE_INGEST) =>
+		`lesson:${lessonId}:${kind}`;
 
 	findJob = async (jobId: string): Promise<Job<MediaJobData> | undefined> =>
 		this.getQueue().getJob(jobId);

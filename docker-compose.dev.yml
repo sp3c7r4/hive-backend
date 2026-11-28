@@ -74,7 +74,6 @@ services:
     environment:
       NODE_ENV: development
       MEDIA_WORKER: container
-      SOFFICE_BIN: /usr/lib/libreoffice/program/soffice
     volumes:
       - ./${WORKER_ENV_FILE:-.env.development}:/run/env/.env.development:ro
     entrypoint:

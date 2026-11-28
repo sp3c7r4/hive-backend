@@ -29,16 +29,6 @@ export class MediaJobController {
 		return sendSuccessResponse(c, { message: MediaJobMessages.STARTED, data });
 	};
 
-	convertDeck = async (c: Context) => {
-		const authData = c.get("authData");
-		const lessonId = Number(c.req.param("lessonId"));
-		const data = await this.service.startPptxConvert(lessonId, authData);
-		return sendSuccessResponse(c, {
-			message: MediaJobMessages.CONVERT_STARTED,
-			data,
-		});
-	};
-
 	status = async (c: Context) => {
 		const authData = c.get("authData");
 		const jobId = c.req.param("id") as string;
