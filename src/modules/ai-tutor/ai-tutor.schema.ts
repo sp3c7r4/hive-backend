@@ -15,6 +15,20 @@ export const tutorChatSchema = z.object({
 		.trim()
 		.min(1, "Ask a question first.")
 		.max(1000, "Question is too long."),
+	/* @info - The last few turns, so "explain that again" and "question 2" mean
+	 * something. Six is a few exchanges, and each turn is short enough that the
+	 * prompt stays cheap. */
+	history: z
+		.array(
+			z.object({
+				role: z.enum(["user", "assistant"]),
+				content: z.string().min(1).max(2000),
+			}),
+		)
+		.max(6)
+		.optional(),
 });
 
 export type TutorChatInput = z.infer<typeof tutorChatSchema>;
+
+export type TutorHistoryTurn = NonNullable<TutorChatInput["history"]>[number];

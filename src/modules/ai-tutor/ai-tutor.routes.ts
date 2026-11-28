@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { JwtService, ZodEngine } from "@/services";
 import { AiTutorController } from "./ai-tutor.controller";
-import { tutorChatSchema, tutorChatParamsSchema } from "./ai-tutor.schema";
+import { tutorChatParamsSchema, tutorChatSchema } from "./ai-tutor.schema";
 
 export const aiTutorRouter = new Hono({ strict: true });
 

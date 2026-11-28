@@ -9,6 +9,7 @@ export interface ChunkHit {
 	id: number;
 	content: string;
 	lessonType: string;
+	lessonTitle?: string | null;
 	similarity: number;
 }
 
@@ -37,12 +38,17 @@ export class AiTutorRepository {
 		const db = getDb();
 		if (reachedLessonIds.length === 0) return [];
 		const rows = await db.execute(sql`
-			SELECT id, content, lesson_type AS "lessonType",
-			       1 - (embedding <=> ${vectorLiteral}::vector) AS similarity
-			FROM lesson_chunks
-			WHERE course_id = ${courseId}
-			  AND lesson_id IN (${sql.join(reachedLessonIds.map((id) => sql`${id}`), sql`, `)})
-			ORDER BY embedding <=> ${vectorLiteral}::vector
+			SELECT c.id, c.content, c.lesson_type AS "lessonType",
+			       l.title AS "lessonTitle",
+			       1 - (c.embedding <=> ${vectorLiteral}::vector) AS similarity
+			FROM lesson_chunks c
+			LEFT JOIN lessons l ON l.id = c.lesson_id
+			WHERE c.course_id = ${courseId}
+			  AND c.lesson_id IN (${sql.join(
+					reachedLessonIds.map((id) => sql`${id}`),
+					sql`, `,
+				)})
+			ORDER BY c.embedding <=> ${vectorLiteral}::vector
 			LIMIT ${limit}
 		`);
 		return ((rows as unknown as { rows: ChunkHit[] }).rows ?? []).filter(

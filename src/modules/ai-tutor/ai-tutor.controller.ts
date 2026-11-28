@@ -16,13 +16,14 @@ export class AiTutorController {
 	chat = async (c: Context) => {
 		const authData = c.get("authData");
 		const courseId = Number(c.req.param("courseId"));
-		const { question, lessonId } = await c.req.json();
+		const { question, lessonId, history } = await c.req.json();
 
 		const result = await this.service.chat(
 			authData.id,
 			courseId,
 			question,
 			lessonId,
+			history,
 		);
 
 		return result.response;
