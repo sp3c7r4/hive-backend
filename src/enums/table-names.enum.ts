@@ -41,6 +41,7 @@ export enum TableNames {
 	USER_CREDENTIALS = "user_credentials",
 	LESSON_CHUNKS = "lesson_chunks",
 	AI_TUTOR_LOGS = "ai_tutor_logs",
+	AI_BRAIN_LOGS = "ai_brain_logs",
 	PLATFORM_SETTINGS = "platform_settings",
 	AI_COURSE_BUILDER_LOGS = "ai_course_builder_logs",
 	GRADING_BATCHES = "grading_batches",
