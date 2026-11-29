@@ -47,24 +47,12 @@ cd /home/ec2-user/hive-backend
 rm -rf node_modules   # npm ci ENOTEMPTY on stale dirs otherwise
 npm ci --omit=dev --ignore-scripts
 
-# @info - Build the media worker image HERE, from the code dir. The compose file runs from
-# /opt/hive-db, which holds no source, and the box's compose plugin refuses `build` without
-# buildx 0.17 (which it does not have). A plain `docker build` uses the builder inside the
-# daemon and needs no plugin. If it fails, the deploy still finishes: the profile below is
-# then not asked for, so Redis and the API go out as before.
-MEDIA_PROFILE=""
-if docker build -f Dockerfile.media-worker -t hive-media-worker .; then
-  MEDIA_PROFILE="--profile media"
-else
-  echo "WARNING: media worker image did not build; leaving hive-media-worker stopped"
-fi
-
 mkdir -p /opt/hive-db
 cp docker-compose.prod.yml /opt/hive-db/docker-compose.prod.yml
 cp redis.conf /opt/hive-db/redis.conf
 cd /opt/hive-db
 sudo dnf install -y docker-compose-plugin >/dev/null 2>&1 || true
-docker compose -f docker-compose.prod.yml $MEDIA_PROFILE up -d 2>/dev/null || docker-compose -f docker-compose.prod.yml $MEDIA_PROFILE up -d
+docker compose -f docker-compose.prod.yml up -d 2>/dev/null || docker-compose -f docker-compose.prod.yml up -d
 # Retire the local Postgres container (data now lives in RDS). The old
 # volume is kept for a week as a rollback artifact.
 if docker ps -a --format '{{.Names}}' | grep -q '^hive-postgres$'; then

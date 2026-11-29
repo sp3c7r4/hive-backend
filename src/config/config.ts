@@ -46,8 +46,6 @@ export const config = {
 	 * the app, scheme included, so every person-facing link is built from this. */
 	siteUrl: env.FRONTEND_URL.replace(/\/+$/, ""),
 	deployEnv: env.DEPLOY_ENV,
-	/* @info - "container" = the converter image consumes the media queue. */
-	mediaWorker: env.MEDIA_WORKER,
 	googleDriveRedirectUri:
 		env.GOOGLE_DRIVE_REDIRECT_URI ??
 		`http://localhost:${env.PORT}/api/v1/google-drive/callback`,

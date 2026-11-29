@@ -12,11 +12,6 @@ const EnvSchema = z.object({
 	/* @info - Which storage root new objects land under (dev/, staging/, prod/), so a
 	 * bucket shared by three environments stays readable. Never from a request. */
 	DEPLOY_ENV: z.enum(["dev", "staging", "prod"]).default("dev"),
-	/* @info - Where the media queue is consumed. "inline" is the single worker
-	 * process as before; "container" means the converter image owns media jobs, so
-	 * init.workers.ts must not register them. Two consumers would split the queue
-	 * and let the host pick pptx jobs it cannot convert. */
-	MEDIA_WORKER: z.enum(["inline", "container"]).default("inline"),
 	/* @info - Defaulted from FRONTEND_URL's sibling PORT so an environment written
 	 * before Drive existed still boots; only the Drive consent needs it. */
 	GOOGLE_DRIVE_REDIRECT_URI: z.string().optional(),

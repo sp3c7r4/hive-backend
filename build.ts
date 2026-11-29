@@ -4,10 +4,9 @@
  * CUSTOMIZE_ME: Update asset copy list and entry points for your project.
  */
 
-import { existsSync, statSync, readFileSync } from "node:fs";
-import { rm } from "node:fs/promises";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import * as esbuild from "esbuild";
 
@@ -116,7 +115,6 @@ async function build() {
 		entryPoints: [
 			"./app/server.ts",
 			"./app/init.workers.ts",
-			"./app/init.media-worker.ts",
 			"./app/migrate.ts",
 		],
 		outdir: "./dist",
@@ -166,12 +164,10 @@ const __dirname = __hivePath.dirname(__filename);`,
 	const { warmEmbeddingModel } = await import("./scripts/warm-embedding-model");
 	await warmEmbeddingModel();
 
-	const shim =
-		`import{createRequire as __cr}from"node:module";const require=__cr(import.meta.url);\n`;
+	const shim = `import{createRequire as __cr}from"node:module";const require=__cr(import.meta.url);\n`;
 	for (const file of [
 		"./dist/server.js",
 		"./dist/init.workers.js",
-		"./dist/init.media-worker.js",
 		"./dist/migrate.js",
 	]) {
 		const content = await readFile(file, "utf-8");

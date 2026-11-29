@@ -30,8 +30,8 @@ export class MediaWorkerService extends BaseWorkerService<MediaJobData> {
 	}
 
 	private constructor() {
-		/* @info - One at a time: a transfer is ~1 MB/s and a deck conversion pins a
-		 * core. Two concurrent ingests would only fight for the same pipe. */
+		/* @info - One at a time: a transfer runs at ~1 MB/s and two concurrent ingests
+		 * would only fight for the same pipe. */
 		super({
 			queueName: QueueNames.MEDIA,
 			alias: "MediaWorker",

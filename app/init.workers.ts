@@ -6,7 +6,6 @@
  *   npm run start:prod:workers   (production)
  */
 
-import { config } from "@/config";
 import { connectPostgresDB, getDb } from "@/db/postgres.db";
 import { CacheService } from "@/services/cache.service";
 import { BrowserEngine } from "@/services/engine/browser.engine";
@@ -32,9 +31,10 @@ connectPostgresDB(async () => {
 	LessonChunkWorkerService.getInstance();
 	GradingWorkerService.getInstance();
 	LiveRecordingWorkerService.getInstance();
-	/* @info - Skipped when the converter container owns media jobs; two consumers
-	 * would let this process pick a pptx job and fail it for a missing LibreOffice. */
-	if (config.mediaWorker !== "container") MediaWorkerService.getInstance();
+	/* @info - Media jobs run here now. They used to sit in their own container for the
+	 * LibreOffice deck conversion, which no longer exists: the job is a Drive copy into
+	 * storage, all async I/O, and its worker takes one job at a time. */
+	MediaWorkerService.getInstance();
 
 	// ── Repeating jobs ────────────────────────────────────
 	// The live recording poll (phase 5a): it is the only thing that flips a recording

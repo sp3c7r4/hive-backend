@@ -5,10 +5,8 @@
   "scripts": {
     "start:dev": "nodemon",
     "start:dev:workers": "nodemon --config nodemon.workers.json",
-    "start:dev:media": "nodemon --config nodemon.media.json",
     "start:prod": "node ./dist/server.js",
     "start:prod:workers": "node ./dist/init.workers.js",
-    "start:prod:media": "node ./dist/init.media-worker.js",
     "build": "node --import tsx build.ts",
     "test": "vitest run",
     "test:watch": "vitest",
