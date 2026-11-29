@@ -12,9 +12,11 @@ import { CourseService } from "@/modules/courses/course.service";
  * to accept a quiz <-> assessment change on a lesson that already held student
  * answers, which quietly turned a finished quiz into a one-shot assessment.
  *
- * The rule: any type change is refused once the lesson has attempts or sessions.
- * A change on an untouched lesson still works, and a save that leaves the type
- * alone is never blocked.
+ * The rule is one-directional: practice -> one attempt is refused once the lesson
+ * holds attempts or sessions, because those answers would be graded as the single
+ * attempt. One attempt -> practice is always allowed, since it only hands students
+ * more tries. A change on an untouched lesson works both ways, and a save that
+ * leaves the type alone is never blocked.
  *
  * Runs against the real database, like the other course suites.
  */
@@ -126,18 +128,17 @@ describe("changing a lesson's type", () => {
 		expect(await typeOf(answeredLesson)).toBe("quiz");
 	});
 
-	it("refuses assessment -> quiz too", async () => {
+	it("always allows assessment -> quiz: the way back only gives more tries", async () => {
 		await db.execute(
 			`UPDATE lessons SET type = 'assessment' WHERE id = ${answeredLesson}`,
 		);
 
-		await expect(
-			service.updateLesson(auth, answeredLesson, { type: "quiz" } as any),
-		).rejects.toBeInstanceOf(ConflictError);
+		const updated = await service.updateLesson(auth, answeredLesson, {
+			type: "quiz",
+		} as any);
 
-		await db.execute(
-			`UPDATE lessons SET type = 'quiz' WHERE id = ${answeredLesson}`,
-		);
+		expect(updated?.type).toBe("quiz");
+		expect(await typeOf(answeredLesson)).toBe("quiz");
 	});
 
 	it("still saves a lesson that leaves the type alone", async () => {
@@ -159,6 +160,6 @@ describe("changing a lesson's type", () => {
 	it("names the reason, not a bare 409", async () => {
 		await expect(
 			service.updateLesson(auth, answeredLesson, { type: "assessment" } as any),
-		).rejects.toThrow(/already answered this lesson/);
+		).rejects.toThrow(/already practised this lesson/);
 	});
 });

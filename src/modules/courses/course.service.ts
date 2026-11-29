@@ -1325,12 +1325,12 @@ export class CourseService {
 		const { lessonData, meeting } = splitLessonMeeting(
 			this.pickEditable(data, CourseService.LESSON_EDITABLE) as any,
 		);
-		/* @info - The lesson type is what decides the rules: a quiz can be retaken and
-		 * an assessment cannot, and the certificate gate grades them differently. Once
-		 * a student has answered, a switch between the two would rewrite what their
-		 * past attempt meant, so it is refused rather than applied quietly. */
+		/* @info - One direction only. Turning a practice lesson into a one-attempt
+		 * assessment after students have answered would grade their practice run as
+		 * the single attempt, so it is refused. The way back is always allowed: it
+		 * can only give students more tries. */
 		const nextType = (lessonData as { type?: string | null }).type;
-		if (nextType && nextType !== existing!.type) {
+		if (nextType === "assessment" && existing!.type === "quiz") {
 			const work = await lessonStudentWork([id]);
 			if (work.attempts > 0 || work.sessions > 0) {
 				throwConflictError(LessonMessages.TYPE_LOCKED_AFTER_ATTEMPTS);
