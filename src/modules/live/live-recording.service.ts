@@ -530,7 +530,12 @@ export class LiveRecordingService {
 				info.state === "aborted" ||
 				info.state === "limit_reached")
 		) {
-			await this.fail(session, status, info.error ?? EGRESS_FAILED, info.endedAt);
+			await this.fail(
+				session,
+				status,
+				info.error ?? EGRESS_FAILED,
+				info.endedAt,
+			);
 			return;
 		}
 		if (status === RecordingStatus.RECORDING) {

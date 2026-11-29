@@ -59,6 +59,10 @@ export const joinLiveSessionSchema = z
 		passcode: z.string().trim().min(4).max(32).optional(),
 		invite: z.string().trim().min(20).max(500).optional(),
 		name: z.string().trim().min(2).max(60),
+		/* @info - A random id the browser keeps in a cookie and localStorage. It lets the host's
+		 * "remove" stick to a device, not just to a name: without it a removed guest rejoined as
+		 * a brand new guest. Optional so an older frontend keeps working. */
+		deviceId: z.string().trim().min(16).max(64).optional(),
 	})
 	.refine(
 		(value) => Boolean(value.invite) || Boolean(value.code && value.passcode),

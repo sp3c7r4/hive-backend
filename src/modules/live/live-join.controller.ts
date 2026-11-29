@@ -22,7 +22,16 @@ export class LiveJoinController {
 			invite?: string;
 			name: string;
 		}>();
-		const result = await this.guests.join(body, clientIp(c));
+		/* @info - The schema trims but the raw body is what arrives here, so a pasted
+		 * code with a trailing space was refused as a wrong code. */
+		const clean = {
+			...body,
+			code: body.code?.trim(),
+			passcode: body.passcode?.trim(),
+			invite: body.invite?.trim(),
+			name: body.name?.trim(),
+		};
+		const result = await this.guests.join(clean, clientIp(c));
 		return sendSuccessResponse(c, result);
 	};
 

@@ -346,6 +346,62 @@ describe("live guest door", () => {
 		expect(polled.data.status).toBe("denied");
 	});
 
+	it("keeps a denied or removed guest out by device, and lets the host undo it", async () => {
+		const deviceA = "device-aaaaaaaaaaaaaaaaaaaa";
+		const deviceB = "device-bbbbbbbbbbbbbbbbbbbb";
+		const current = await service.joinDetails(auth(hostUserId), sessionId);
+		const creds = { code: current.roomCode, passcode: current.passcode };
+		const waitingByName = async (name: string) =>
+			(await service.listGuests(auth(hostUserId), sessionId)).waiting.find(
+				(g) => g.displayName === name,
+			);
+
+		/* denied from the lobby: the same device is refused, another is not */
+		await join({ ...creds, name: "Dev A", deviceId: deviceA }, "203.0.113.31");
+		const denied = await waitingByName("Dev A");
+		await service.denyGuest(auth(hostUserId), sessionId, denied?.id ?? 0);
+		const again = await join(
+			{ ...creds, name: "Dev A again", deviceId: deviceA },
+			"203.0.113.31",
+		);
+		expect(again.status).toBe(403);
+		expect(((await again.json()) as any).error.message).toMatch(/cannot rejoin/i);
+		expect(
+			(await join({ ...creds, name: "Dev B", deviceId: deviceB }, "203.0.113.32"))
+				.status,
+		).toBe(200);
+		expect(
+			(await join({ ...creds, name: "No Device" }, "203.0.113.33")).status,
+		).toBe(200);
+
+		/* removed from the room: same rule, and "let back in" lifts it */
+		const removed = await waitingByName("Dev B");
+		await db.execute(
+			`UPDATE live_sessions SET status = 'live' WHERE id = ${sessionId}`,
+		);
+		await service.removeParticipant(
+			auth(hostUserId),
+			sessionId,
+			`guest-${removed?.id}`,
+		);
+		expect(
+			(await join({ ...creds, name: "Dev B2", deviceId: deviceB }, "203.0.113.32"))
+				.status,
+		).toBe(403);
+		await service.readmitParticipant(
+			auth(hostUserId),
+			sessionId,
+			`guest-${removed?.id}`,
+		);
+		expect(
+			(await join({ ...creds, name: "Dev B3", deviceId: deviceB }, "203.0.113.32"))
+				.status,
+		).toBe(200);
+		await db.execute(
+			`UPDATE live_sessions SET status = 'scheduled' WHERE id = ${sessionId}`,
+		);
+	});
+
 	it("signs a guest ticket per session, so one cannot be replayed in another", () => {
 		const other = guests.poll;
 		expect(typeof other).toBe("function");

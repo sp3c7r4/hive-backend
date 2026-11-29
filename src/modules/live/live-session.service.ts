@@ -55,6 +55,10 @@ const ONLY_MODERATORS =
 const NOT_LIVE = "This session has not started yet.";
 const NEEDS_LINK = "An external session needs a meeting link.";
 const NO_LINK_ON_HIVE_ROOM = "A Hive room session has no meeting link.";
+const BAD_LINK = "The meeting link must start with http:// or https://.";
+const STARTS_IN_PAST = "A session cannot start in the past.";
+/** @info - Slack for clock drift and a host who schedules "now". */
+const PAST_GRACE_MS = 10 * 60 * 1000;
 /* @info - The guest door's window (spec 2026-11-29-live-guest-join, D17). The single
  * refusal message the public door answers with lives with the door itself, so it can
  * never be reused somewhere that leaks the difference. */
@@ -110,6 +114,7 @@ export interface CreateLiveSessionInput {
 	startsAt?: string | Date | null;
 	durationMinutes?: number;
 	meetingUrl?: string | null;
+	requiresApproval?: boolean;
 }
 
 /** @info - Editable fields of an existing session. `kind` is accepted only so a
@@ -164,6 +169,9 @@ export interface LiveSessionView {
 	/** @info - What this session's recording is, as a state (5b): `null` when there is nothing
 	 *  to watch, and never a URL - the playback URL is minted per request. */
 	recording: LiveSessionRecording | null;
+	/** @info - The host's display name, on community lists only (additive: older clients ignore
+	 *  it). Members were told "Hosted by a community admin" and never who. */
+	hostName?: string | null;
 }
 
 const isFinished = (status: LiveSession["status"]): boolean =>
@@ -993,6 +1001,10 @@ export class LiveSessionService {
 			meetingUrl === undefined ? stored : (meetingUrl ?? "").trim() || null;
 		if (kind === "external" && !url) throwBadRequestError(NEEDS_LINK);
 		if (kind === "native" && url) throwBadRequestError(NO_LINK_ON_HIVE_ROOM);
+		/* @info - Students click this link. `javascript:` or `ftp:` must never be stored. */
+		if (url && !/^https?:\/\/[^\s]+$/i.test(url)) {
+			throwBadRequestError(BAD_LINK);
+		}
 		return url;
 	};
 
@@ -1037,6 +1049,11 @@ export class LiveSessionService {
 		const title = (input.title ?? "").trim();
 		if (!title) throwBadRequestError("A live class needs a title.");
 
+		const startsAt = this.normalizeStartsAt(input.startsAt);
+		if (startsAt && startsAt.getTime() < Date.now() - PAST_GRACE_MS) {
+			throwBadRequestError(STARTS_IN_PAST);
+		}
+
 		const db = getDb();
 		const [created] = await db
 			.insert(liveSessions)
@@ -1048,7 +1065,10 @@ export class LiveSessionService {
 				title,
 				description: input.description ?? null,
 				meetingUrl: this.resolveMeetingUrl(input.kind, input.meetingUrl, null),
-				startsAt: this.normalizeStartsAt(input.startsAt),
+				/* @info - The schema accepted this flag but the insert dropped it, so a
+				 * lobby-off session was created with the lobby on. */
+				requiresApproval: input.requiresApproval ?? true,
+				startsAt,
 				durationMinutes: this.normalizeDuration(
 					input.durationMinutes,
 					DEFAULT_DURATION_MINUTES,
@@ -1217,9 +1237,13 @@ export class LiveSessionService {
 		);
 
 		const db = getDb();
-		const statuses: LiveSession["status"][] =
-			scope === "upcoming" ? ["scheduled", "live"] : ["ended", "cancelled"];
-		const rows = await db
+		const statuses: LiveSession["status"][] = [
+			"scheduled",
+			"live",
+			"ended",
+			"cancelled",
+		];
+		const allRows = await db
 			.select()
 			.from(liveSessions)
 			.where(
@@ -1240,17 +1264,47 @@ export class LiveSessionService {
 					: desc(liveSessions.startsAt),
 			);
 
+		/* @info - A class that was scheduled but never started is over once its slot has
+		 * passed. Filtering on status alone kept it under "Upcoming" as "Starting now" with a
+		 * Join button for good. */
+		const now = Date.now();
+		const isOver = (row: LiveSession) =>
+			row.status === "ended" ||
+			row.status === "cancelled" ||
+			(row.status === "scheduled" &&
+				row.startsAt !== null &&
+				row.startsAt.getTime() + row.durationMinutes * 60_000 < now);
+		const rows = allRows.filter((row) =>
+			scope === "upcoming" ? !isOver(row) : isOver(row),
+		);
+
 		const lessonsBySession = await this.lessonsForSessions(
 			rows.map((row) => row.id),
 		);
+		const hostIds = [...new Set(rows.map((row) => row.hostId))];
+		const hostRows = hostIds.length
+			? await db
+					.select({ id: users.id, first: users.firstName, last: users.lastName })
+					.from(users)
+					.where(inArray(users.id, hostIds))
+			: [];
+		const hostNames = new Map(
+			hostRows.map((h) => [
+				h.id,
+				[h.first, h.last].filter(Boolean).join(" ").trim() || null,
+			]),
+		);
 		return rows.map((row) => {
 			const isHost = row.hostId === userId;
-			return this.toSessionView(
-				row,
-				{ isHost, canModerate: isHost || isOwnerOrAdmin, canJoin: true },
-				lessonsBySession.get(row.id) ?? null,
-				community.slug,
-			);
+			return {
+				...this.toSessionView(
+					row,
+					{ isHost, canModerate: isHost || isOwnerOrAdmin, canJoin: true },
+					lessonsBySession.get(row.id) ?? null,
+					community.slug,
+				),
+				hostName: hostNames.get(row.hostId) ?? null,
+			};
 		});
 	};
 

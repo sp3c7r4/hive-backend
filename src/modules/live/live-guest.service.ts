@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { and, asc, eq, gt, sql } from "drizzle-orm";
 import { AccessToken } from "livekit-server-sdk";
 import { config } from "@/config";
@@ -36,6 +37,9 @@ import {
 
 const DOOR_REFUSED =
 	"That code or passcode is not right, or the class is not open.";
+const DEVICE_BANNED = "You cannot rejoin this class.";
+/** @info - Bans and device links live as long as a class plausibly does. */
+const DEVICE_TTL_SECONDS = 24 * 60 * 60;
 const LOBBIES_TOO_MANY = "Too many attempts. Wait a minute and try again.";
 const TICKET_REFUSED = "This join link is no longer valid.";
 
@@ -60,6 +64,7 @@ export interface JoinInput {
 	passcode?: string;
 	invite?: string;
 	name: string;
+	deviceId?: string;
 }
 
 export interface JoinResult {
@@ -97,6 +102,42 @@ export class LiveGuestService {
 	}
 
 	/* ── Rate limits (failures only) ─────────────────────────────────── */
+
+	/* ── Device bans (L5) ─────────────────────────────────────────────── */
+
+	private redis = () => CacheService.getInstance().getRedisClient();
+
+	/** @info - Never store the raw id: hash it per session, so one device's ids are not
+	 *  linkable across classes and a Redis dump holds nothing a browser could replay. */
+	private deviceHash = (sessionId: number, deviceId: string): string =>
+		createHash("sha256").update(`${sessionId}:${deviceId}`).digest("hex");
+
+	private banKey = (sessionId: number) =>
+		`live:ban:device:${roomNameForSession(sessionId)}`;
+
+	private guestDeviceKey = (sessionId: number, guestId: number) =>
+		`live:guest:device:${roomNameForSession(sessionId)}:${guestId}`;
+
+	/** @info - Called when a guest is denied or removed: their device may not knock again
+	 *  for this class. Best effort: a guest who sent no device id cannot be matched. */
+	banGuestDevice = async (sessionId: number, guestId: number): Promise<void> => {
+		const hash = await this.redis().get(this.guestDeviceKey(sessionId, guestId));
+		if (!hash) return;
+		await this.redis().sadd(this.banKey(sessionId), hash);
+		await this.redis().expire(this.banKey(sessionId), DEVICE_TTL_SECONDS);
+	};
+
+	/** @info - "Let back in" must also lift the device ban, or the host's undo would never
+	 *  let the person knock again. */
+	unbanGuestDevice = async (sessionId: number, guestId: number): Promise<void> => {
+		const hash = await this.redis().get(this.guestDeviceKey(sessionId, guestId));
+		if (hash) await this.redis().srem(this.banKey(sessionId), hash);
+	};
+
+	/** @info - A removal lasts as long as the class does, like the room's deny list. */
+	clearBans = async (sessionId: number): Promise<void> => {
+		await this.redis().del(this.banKey(sessionId));
+	};
 
 	private keys = (ip: string, code?: string) => ({
 		ip: `liv:join:ip:${ip}`,
@@ -264,6 +305,17 @@ export class LiveGuestService {
 		const door = this.sessions.doorWindow(session);
 		if (!door.open) return this.recordFailure(ip, code);
 
+		/* @info - Valid code and passcode, so telling them plainly is not a leak. */
+		const deviceHash = input.deviceId
+			? this.deviceHash(session.id, input.deviceId)
+			: null;
+		if (
+			deviceHash &&
+			(await this.redis().sismember(this.banKey(session.id), deviceHash)) === 1
+		) {
+			return throwForbiddenError(DEVICE_BANNED);
+		}
+
 		await this.clearFailures(ip, code);
 
 		const db = getDb();
@@ -280,6 +332,14 @@ export class LiveGuestService {
 			})
 			.returning();
 		if (!guest) return throwBadRequestError(DOOR_REFUSED);
+		if (deviceHash) {
+			await this.redis().set(
+				this.guestDeviceKey(session.id, guest.id),
+				deviceHash,
+				"EX",
+				DEVICE_TTL_SECONDS,
+			);
+		}
 
 		const ticket = signGuestTicket(session.id, guest.id);
 
@@ -423,6 +483,14 @@ export class LiveGuestService {
 	admit = async (sessionId: number, guestId: number, moderatorId: number) =>
 		this.decide(sessionId, guestId, LiveGuestStatus.ADMITTED, moderatorId);
 
-	deny = async (sessionId: number, guestId: number, moderatorId: number) =>
-		this.decide(sessionId, guestId, LiveGuestStatus.DENIED, moderatorId);
+	deny = async (sessionId: number, guestId: number, moderatorId: number) => {
+		const result = await this.decide(
+			sessionId,
+			guestId,
+			LiveGuestStatus.DENIED,
+			moderatorId,
+		);
+		await this.banGuestDevice(sessionId, guestId);
+		return result;
+	};
 }

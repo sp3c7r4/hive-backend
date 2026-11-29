@@ -290,6 +290,85 @@ describe("Live sessions phase 2 (standalone community events)", () => {
 		expect(created.meetingUrl).toBe("https://zoom.us/j/12345");
 	});
 
+	/* @info - Battle-test regressions (2026-11-29). Each of these answered 200/201 before. */
+	it("refuses a meeting link that is not http(s)", async () => {
+		for (const meetingUrl of ["javascript:alert(1)", "ftp://x.example/a", "zoom.us/j/1"]) {
+			await expect(
+				sessions.createSession(auth(ownerUserId), communityId, {
+					kind: "external",
+					title: "Bad scheme",
+					meetingUrl,
+					startsAt: inDays(1),
+				}),
+			).rejects.toThrow(/http/i);
+		}
+	});
+
+	it("keeps requiresApproval=false when the session is created", async () => {
+		const created = await sessions.createSession(auth(ownerUserId), communityId, {
+			kind: "native",
+			title: "Lobby off",
+			startsAt: inDays(1),
+			requiresApproval: false,
+		});
+		expect(created.requiresApproval).toBe(false);
+	});
+
+	it("refuses a session that started in the past", async () => {
+		await expect(
+			sessions.createSession(auth(ownerUserId), communityId, {
+				kind: "native",
+				title: "Yesterday",
+				startsAt: inDays(-1),
+			}),
+		).rejects.toThrow(/past/i);
+	});
+
+	it("lists a never-started session whose slot has passed as past, and names the host", async () => {
+		const created = await sessions.createSession(auth(ownerUserId), communityId, {
+			kind: "native",
+			title: "Slot long gone",
+			startsAt: inDays(1),
+		});
+		await db.execute(
+			`UPDATE live_sessions SET starts_at = now() - interval '3 hours' WHERE id = ${created.id}`,
+		);
+
+		const upcoming = await sessions.listCommunitySessions(
+			auth(memberUserId),
+			communityId,
+			"upcoming",
+		);
+		const past = await sessions.listCommunitySessions(
+			auth(memberUserId),
+			communityId,
+			"past",
+		);
+		expect(upcoming.map((x) => x.id)).not.toContain(created.id);
+		const row = past.find((x) => x.id === created.id);
+		expect(row).toBeDefined();
+		expect(row?.hostName).toBeTruthy();
+		expect(row?.hostName).not.toMatch(/community admin/i);
+	});
+
+	it("does not bring a cancelled session back to life, nor end one that never started", async () => {
+		const created = await sessions.createSession(auth(ownerUserId), communityId, {
+			kind: "native",
+			title: "Lifecycle guard",
+			startsAt: inDays(1),
+		});
+		await expect(live.endLive(auth(ownerUserId), created.id)).rejects.toThrow(
+			/not started/i,
+		);
+		await sessions.cancelSession(auth(ownerUserId), created.id);
+		await expect(live.goLive(auth(ownerUserId), created.id)).rejects.toThrow(
+			/cancelled/i,
+		);
+		expect((await sessions.getSessionView(auth(ownerUserId), created.id)).status).toBe(
+			"cancelled",
+		);
+	});
+
 	it("lists upcoming and past sessions for members, and only from that community", async () => {
 		const upcoming = await sessions.listCommunitySessions(
 			auth(memberUserId),
@@ -320,9 +399,16 @@ describe("Live sessions phase 2 (standalone community events)", () => {
 			"past",
 		);
 		expect(past.map((s) => s.id)).toContain(endedSessionId);
-		expect(past.every((s) => ["ended", "cancelled"].includes(s.status))).toBe(
-			true,
-		);
+		/* @info - Past is ended, cancelled, or a scheduled class whose slot has run out. */
+		expect(
+			past.every(
+				(s) =>
+					["ended", "cancelled"].includes(s.status) ||
+					(s.status === "scheduled" &&
+						new Date(s.startsAt!).getTime() + s.durationMinutes * 60_000 <
+							Date.now()),
+			),
+		).toBe(true);
 
 		/* what a member sees they may act on only if they host it */
 		const hosted = upcoming.find((s) => s.id === hostOwnedSessionId);
@@ -524,7 +610,9 @@ describe("Live sessions phase 2 (standalone community events)", () => {
 		/* @info - Acceptance 1: scheduling from the host side has to surface in their
 		 * calendar, which reads sessions for both kinds (course classes and events). */
 		const anchor = new Date(
-			Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 20, 12),
+			/* @info - Next month: a create in the past is refused now, and "the 20th of
+			 * this month" is in the past for most of the month. */
+			Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() + 1, 20, 12),
 		);
 		const month = anchor.toISOString().slice(0, 7);
 		const created = await sessions.createSession(
