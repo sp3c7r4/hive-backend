@@ -1,5 +1,5 @@
 import { decode } from "jsonwebtoken";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { config } from "@/config";
 import { connectPostgresDB, getDb } from "@/db/postgres.db";
 import { JwtAction, LessonMeetingType, UserTypes } from "@/enums";
@@ -11,6 +11,7 @@ import {
 	LiveSessionService,
 	roomNameForSession,
 } from "@/modules/live";
+import * as roomClient from "@/modules/live/live-room.client";
 import { CacheService } from "@/services";
 
 /**
@@ -315,6 +316,30 @@ describe("LiveService session access", () => {
 		).rejects.toThrow(/not enrolled/i);
 	});
 
+	it("deletes the LiveKit room when the host ends the session", async () => {
+		/* @info - A token expiry stops new joins but leaves everyone already inside, so
+		 * ending a class has to close the room (D12). The spy stands in for LiveKit, which
+		 * is not reachable from a test. */
+		const spy = vi.spyOn(roomClient, "deleteRoom").mockResolvedValue(undefined);
+
+		await service.goLive(auth(hostUserId), standaloneSessionId);
+		await service.endLive(auth(hostUserId), standaloneSessionId);
+
+		expect(spy).toHaveBeenCalledWith(`session-${standaloneSessionId}`);
+		spy.mockRestore();
+	});
+
+	it("still ends the session when LiveKit cannot be reached", async () => {
+		const spy = vi
+			.spyOn(roomClient, "deleteRoom")
+			.mockRejectedValue(new Error("unreachable"));
+
+		await service.goLive(auth(hostUserId), standaloneSessionId);
+		const ended = await service.endLive(auth(hostUserId), standaloneSessionId);
+		expect(ended.status).toBe("ended");
+		spy.mockRestore();
+	});
+
 	it("moves session state as the host, idempotently, stamping starts_at once", async () => {
 		const ended = await service.endLive(auth(hostUserId), standaloneSessionId);
 		expect(ended.status).toBe("ended");
@@ -438,10 +463,14 @@ describe("LiveService session access", () => {
 		 * update. The lesson row must be left alone while the session still syncs. */
 		const updateLesson = CourseService.getInstance();
 
-		const updated = await updateLesson.updateLesson(auth(hostUserId), nativeLessonId, {
-			meetingType: LessonMeetingType.NATIVE,
-			scheduledAt: new Date(Date.now() + 60 * 60 * 1000),
-		});
+		const updated = await updateLesson.updateLesson(
+			auth(hostUserId),
+			nativeLessonId,
+			{
+				meetingType: LessonMeetingType.NATIVE,
+				scheduledAt: new Date(Date.now() + 60 * 60 * 1000),
+			},
+		);
 
 		expect(updated.id).toBe(nativeLessonId);
 		expect(updated.liveSessionId).toBe(nativeSessionId);

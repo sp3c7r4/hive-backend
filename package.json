@@ -5,8 +5,10 @@
   "scripts": {
     "start:dev": "nodemon",
     "start:dev:workers": "nodemon --config nodemon.workers.json",
+    "start:dev:media": "nodemon --config nodemon.media.json",
     "start:prod": "node ./dist/server.js",
     "start:prod:workers": "node ./dist/init.workers.js",
+    "start:prod:media": "node ./dist/init.media-worker.js",
     "build": "node --import tsx build.ts",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -18,7 +20,8 @@
     "biome:lint": "npx biome lint --write",
     "biome:format": "npx biome check --write",
     "check:circular": "madge --circular --extensions ts --ts-config tsconfig.json ./src",
-    "prepare": "husky"
+    "prepare": "husky",
+    "seed:blog": "node --import tsx scripts/seed-blog-post.ts"
   },
   "dependencies": {
     "@ai-sdk/deepseek": "^3.0.39",
@@ -38,6 +41,7 @@
     "bullmq": "^5.81.0",
     "chalk": "^5.0.0",
     "crypto-js": "^4.0.0",
+    "csv-parser": "^3.2.1",
     "drizzle-orm": "^0.45.0",
     "esbuild": "^0.27.0",
     "google-auth-library": "^11.0.0",
@@ -53,12 +57,14 @@
     "nodemailer": "^9.0.0",
     "pg": "^8.0.0",
     "puppeteer": "^25.4.0",
+    "sanitize-html": "^2.18.2",
     "sharp": "^0.35.5",
     "tsx": "^4.23.0",
     "unpdf": "^1.8.1",
     "uuid": "^13.0.0",
     "winston": "^3.0.0",
     "ws": "^8.21.3",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
     "zod": "^4.0.0"
   },
   "devDependencies": {
@@ -70,6 +76,7 @@
     "@types/node": "^24.0.0",
     "@types/nodemailer": "^6.4.0",
     "@types/pg": "^8.0.0",
+    "@types/sanitize-html": "^2.16.2",
     "@types/ws": "^8.18.1",
     "drizzle-kit": "^0.31.0",
     "husky": "^9.0.0",

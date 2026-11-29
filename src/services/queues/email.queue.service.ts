@@ -1,33 +1,38 @@
 import { BaseQueueService } from "@/bases/services/base.queue.service";
-import { EmailTemplates, QueueNames } from "@/enums";
+import { type EmailTemplates, QueueNames } from "@/enums";
 
 export interface EmailJobData<L> {
 	message: {
 		to: string;
-    subject: string;
-    text?: string;
-    cc?: string[];
-    bcc?: string[];
-    replyTo?: string;
+		subject: string;
+		text?: string;
+		cc?: string[];
+		bcc?: string[];
+		replyTo?: string;
+		/* @info - A calendar invite is the first real attachment; nodemailer takes the
+		 * shape below, so the job type carries it rather than the worker growing a
+		 * per-template special case. */
+		attachments?: {
+			filename?: string;
+			content?: string;
+			contentType?: string;
+		}[];
 	};
-  template: EmailTemplates;
-  locals: L;
-  identifier?: string;
-  idempotencyKey?: string;
+	template: EmailTemplates;
+	locals: L;
+	identifier?: string;
+	idempotencyKey?: string;
 }
 
-export class EmailQueueService extends BaseQueueService<
-	EmailJobData<any>
-> {
+export class EmailQueueService extends BaseQueueService<EmailJobData<any>> {
 	private static instance: EmailQueueService;
 
 	private constructor() {
 		super({
 			queueName: QueueNames.EMAIL,
 			alias: "EmailQueue",
-      // no priority - prioritized jobs were never drained to wait in prod
-      args: {},
-
+			// no priority - prioritized jobs were never drained to wait in prod
+			args: {},
 		});
 	}
 

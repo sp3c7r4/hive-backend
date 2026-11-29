@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{title}}</title>
+  <style>
+    body {
+      margin: 0;
+      padding: 0;
+      background-color: #f5f3f0;
+      font-family: 'Google Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    .email-container {
+      max-width: 600px;
+      margin: 0 auto;
+      background: #ffffff;
+      border-radius: 12px;
+      border: 1px solid #e8e3db;
+    }
+    .header {
+      padding: 24px 36px 14px;
+      border-bottom: 1px solid #f0ece4;
+    }
+    .logo {
+      display: inline-block;
+      width: 48px;
+      height: 48px;
+      border: 0;
+      border-radius: 8px;
+    }
+    .body {
+      padding: 28px 36px 32px;
+    }
+    .meta {
+      font-size: 13px;
+      color: #8a7660;
+    }
+    .pill {
+      display: inline-block;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: #FBF3E1;
+      color: #8A5A07;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    h1 {
+      margin: 16px 0 0;
+      font-family: Georgia, 'Times New Roman', serif;
+      font-size: 30px;
+      line-height: 1.2;
+      font-weight: 500;
+      color: #2C1A04;
+    }
+    .excerpt {
+      margin: 16px 0 0;
+      font-size: 16px;
+      line-height: 1.6;
+      color: #5a4a36;
+    }
+    .cover {
+      display: block;
+      width: 100%;
+      max-height: 280px;
+      margin-top: 22px;
+      border-radius: 10px;
+      object-fit: cover;
+    }
+    .button {
+      display: inline-block;
+      margin-top: 26px;
+      padding: 13px 22px;
+      border-radius: 999px;
+      background: #F6C453;
+      color: #2C1A04;
+      font-size: 15px;
+      font-weight: 600;
+      text-decoration: none;
+    }
+    .footer {
+      padding: 20px 36px 28px;
+      border-top: 1px solid #f0ece4;
+      font-size: 12px;
+      line-height: 1.6;
+      color: #8a7660;
+    }
+    .footer a { color: #8A5A07; text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <div style="padding: 24px 16px;">
+    <div class="email-container">
+      <div class="header">
+        <img class="logo" src="https://cdn.tryhive.app/assets/logos/logo.png" width="48" height="48" alt="Hive" style="border-radius:8px;" />
+      </div>
+      <div class="body">
+        <div class="meta">
+          <span class="pill">{{category}}</span>
+          <span style="margin-left: 10px;">{{readMinutes}} min read</span>
+        </div>
+        <h1>{{title}}</h1>
+        <p class="excerpt">{{excerpt}}</p>
+        {{#if coverImageUrl}}
+        <img class="cover" src="{{coverImageUrl}}" alt="" height="280" />
+        {{/if}}
+        <a class="button" href="{{postUrl}}">Read the article</a>
+      </div>
+      <div class="footer">
+        You are getting this because you have a Hive account.
+        <a href="{{settingsUrl}}">Account settings</a>.
+        <br />
+        Hive, built for teaching and learning in community.
+      </div>
+    </div>
+  </div>
+</body>
+</html>

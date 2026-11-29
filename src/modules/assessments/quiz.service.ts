@@ -1,5 +1,7 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
+import { type DbClient, RelationalRepository } from "@/bases";
 import { getDb } from "@/db/postgres.db";
+import { CSVProcessor, withTransaction, XLSXProcessor } from "@/helpers";
 import {
 	throwBadRequestError,
 	throwConflictError,
@@ -25,19 +27,30 @@ import { EnrollmentRepository } from "@/modules/enrollments/enrollment.repositor
 import { users } from "@/modules/user/user.model";
 import { serviceLogger } from "@/utils";
 import type { NewQuizQuestion } from "./assessment.model";
-import { assessmentSessions, quizAttempts } from "./assessment.model";
+import {
+	assessmentSessions,
+	quizAttempts,
+	quizQuestions,
+} from "./assessment.model";
 import {
 	type AssessmentStatus,
 	assessmentDeadline,
 	assessmentState,
 	withinGrace,
 } from "./assessment-state";
-import { QuizMessages } from "./quiz.message";
+import { isAnswerCorrect } from "./answer-match";
+import { QuizImportMessages, QuizMessages } from "./quiz.message";
 import {
 	AssessmentSessionRepository,
 	QuizAttemptRepository,
 	QuizQuestionRepository,
 } from "./quiz.repository";
+import {
+	IMPORT_COLUMNS,
+	MAX_IMPORT_ERRORS,
+	MAX_IMPORT_ROWS,
+	parseQuestionRows,
+} from "./quiz-import.rows";
 
 interface QuizSubmission {
 	questionId: number;
@@ -147,15 +160,13 @@ export class QuizService {
 		if (rows.length === 0) return;
 
 		const questions = await this.questions.findByLesson(lessonId);
-		const correctById = new Map(
-			questions.map((question) => [question.id, question.correctAnswer]),
-		);
+		const byId = new Map(questions.map((question) => [question.id, question]));
 
 		for (const row of rows) {
 			if (row.isCorrect) continue;
-			const correct = correctById.get(row.questionId);
-			if (correct === undefined) continue;
-			if (row.selectedAnswer === correct) {
+			const question = byId.get(row.questionId);
+			if (!question) continue;
+			if (isAnswerCorrect(question, row.selectedAnswer)) {
 				await this.attempts.update(row.id, { isCorrect: true } as any);
 			}
 		}
@@ -480,7 +491,7 @@ export class QuizService {
 			const question = questionMap.get(sub.questionId);
 			if (!question) continue;
 
-			const isCorrect = sub.selectedAnswer === question.correctAnswer;
+			const isCorrect = isAnswerCorrect(question, sub.selectedAnswer);
 			const points = isCorrect ? question.points : 0;
 
 			const existing = await this.attempts.findByUserAndQuestion(
@@ -601,7 +612,10 @@ export class QuizService {
 				session.submittedAt !== null ||
 				(deadline !== null && new Date() > deadline);
 		} else {
-			const attempts = await this.attempts.findByUserAndLesson(userId, lessonId);
+			const attempts = await this.attempts.findByUserAndLesson(
+				userId,
+				lessonId,
+			);
 			revealExplanations = attempts.length > 0;
 		}
 
@@ -685,10 +699,196 @@ export class QuizService {
 	createQuestion = async (authData: IAuthData, data: NewQuizQuestion) => {
 		await this.assertOwnedLessonCourse(data.lessonId, authData);
 		await this.assertQuestionsEditable(data.lessonId);
-		const question = await this.questions.create(data as any);
+		/* @info - One transaction per write, and the lesson row is the single lock every
+		 * writer of this lesson's positions takes; the bulk import takes the same one. Two
+		 * writers that both read max(sort_order) without it can land on one position. */
+		const question = await withTransaction(async (tx) => {
+			const [parent] = await tx
+				.select({ id: lessons.id })
+				.from(lessons)
+				.where(eq(lessons.id, Number(data.lessonId)))
+				.for("update")
+				.limit(1);
+			if (!parent) throwNotFoundError(LessonMessages.NOT_FOUND);
+
+			/* @info - The lock check runs again under the lesson lock: a student can
+			 * press Start between the check above and this write, and their session
+			 * would be grading against a question set that no longer exists. */
+			await this.assertQuestionsEditableTx(tx, Number(data.lessonId));
+
+			const [last] = await tx
+				.select({ sortOrder: quizQuestions.sortOrder })
+				.from(quizQuestions)
+				.where(eq(quizQuestions.lessonId, Number(data.lessonId)))
+				.orderBy(desc(quizQuestions.sortOrder))
+				.limit(1);
+
+			const repo = new RelationalRepository(quizQuestions, tx);
+			return repo.create({
+				...data,
+				/* @info - Last by default: the column default of 0 made every new question tie
+				 * with the first one. */
+				sortOrder: data.sortOrder ?? (last ? Number(last.sortOrder) + 1 : 0),
+			} as any);
+		});
 		/* @info - Quiz content feeds the tutor; re-index the lesson */
-		await this.reindexLesson(question!.lessonId);
+		await this.reindexLesson(question.lessonId);
 		return question;
+	};
+
+	/* ---------------------------------------------------------------- */
+	/*  Question import                                                  */
+	/* ---------------------------------------------------------------- */
+
+	/**
+	 * @info - Reads the upload into rows. The 2 MB check runs before the parser, so a
+	 * wrong file costs one header comparison rather than a full parse. CSV and XLSX are
+	 * picked by extension: the browser's content type for a spreadsheet is unreliable.
+	 */
+	private readImportRows = async (file: File) => {
+		if (file.size > 2 * 1024 * 1024) {
+			throwBadRequestError(QuizImportMessages.TOO_LARGE);
+		}
+
+		const name = file.name.toLowerCase();
+		const isXlsx = name.endsWith(".xlsx");
+		if (!isXlsx && !name.endsWith(".csv")) {
+			throwBadRequestError(QuizImportMessages.WRONG_FILE_TYPE);
+		}
+
+		const buffer = Buffer.from(await file.arrayBuffer());
+		const rows = isXlsx
+			? await XLSXProcessor<Record<string, unknown>>({
+					file: buffer,
+					headerEnabled: true,
+					headers: [...IMPORT_COLUMNS],
+					maxDataRows: MAX_IMPORT_ROWS,
+				})
+			: await CSVProcessor<Record<string, unknown>>({
+					file: buffer,
+					headerEnabled: true,
+					headers: [...IMPORT_COLUMNS],
+				});
+
+		if (rows.length === 0) throwBadRequestError(QuizImportMessages.NO_ROWS);
+		if (rows.length > MAX_IMPORT_ROWS) {
+			throwBadRequestError(QuizImportMessages.TOO_MANY_ROWS);
+		}
+		return rows;
+	};
+
+	/** The position the next question gets: after the last one, 0 on an empty lesson. */
+	private questionSortBase = async (lessonId: number) => {
+		const [last] = await getDb()
+			.select({ sortOrder: quizQuestions.sortOrder })
+			.from(quizQuestions)
+			.where(eq(quizQuestions.lessonId, Number(lessonId)))
+			.orderBy(desc(quizQuestions.sortOrder))
+			.limit(1);
+		return last ? Number(last.sortOrder) + 1 : 0;
+	};
+
+	/**
+	 * @info - Preview and import share every check, so what the instructor sees is what
+	 * the import will do. The only difference is the write, which is why a refused file
+	 * cannot half-apply.
+	 */
+	private readAndMapImport = async (
+		authData: IAuthData,
+		lessonId: number,
+		file: File,
+	) => {
+		await this.assertOwnedLessonCourse(Number(lessonId), authData);
+		await this.assertQuestionsEditable(Number(lessonId));
+
+		const rows = await this.readImportRows(file);
+		const { questions, errors } = parseQuestionRows(rows);
+
+		/* @info - Counted before the list is cut: the summary names how many rows are
+		 * broken, and the 50-error cap must not make a 60-row file read as 50. */
+		const failedRows = new Set(errors.map((e) => e.row)).size;
+
+		return {
+			questions,
+			errors: errors.slice(0, MAX_IMPORT_ERRORS),
+			errorsTruncated: Math.max(0, errors.length - MAX_IMPORT_ERRORS),
+			failedRows,
+		};
+	};
+
+	previewQuestionImport = async (
+		authData: IAuthData,
+		lessonId: number,
+		file: File,
+	) => {
+		const { questions, errors, errorsTruncated, failedRows } =
+			await this.readAndMapImport(authData, lessonId, file);
+		if (errors.length > 0)
+			return { ok: false as const, errors, errorsTruncated, failedRows };
+
+		const base = await this.questionSortBase(Number(lessonId));
+		return {
+			ok: true as const,
+			rows: questions.map((mapped, index) => ({
+				row: mapped.row,
+				question: { ...mapped.question, sortOrder: base + index },
+			})),
+		};
+	};
+
+	importQuestions = async (
+		authData: IAuthData,
+		lessonId: number,
+		file: File,
+	) => {
+		const { questions, errors, errorsTruncated, failedRows } =
+			await this.readAndMapImport(authData, lessonId, file);
+		if (errors.length > 0)
+			return { ok: false as const, errors, errorsTruncated, failedRows };
+
+		/* @info - Same lock as `createQuestion`: an import and a hand-made add at the same
+		 * moment must not read one max and write one position twice. */
+		const created = await withTransaction(async (tx) => {
+			const [parent] = await tx
+				.select({ id: lessons.id })
+				.from(lessons)
+				.where(eq(lessons.id, Number(lessonId)))
+				.for("update")
+				.limit(1);
+			if (!parent) throwNotFoundError(LessonMessages.NOT_FOUND);
+
+			/* @info - Re-checked under the lesson lock: a session started between the
+			 * preview-time check and this write must refuse the import, not slip it
+			 * into an assessment students are already sitting. */
+			await this.assertQuestionsEditableTx(tx, Number(lessonId));
+
+			const [last] = await tx
+				.select({ sortOrder: quizQuestions.sortOrder })
+				.from(quizQuestions)
+				.where(eq(quizQuestions.lessonId, Number(lessonId)))
+				.orderBy(desc(quizQuestions.sortOrder))
+				.limit(1);
+			const base = last ? Number(last.sortOrder) + 1 : 0;
+
+			const repo = new RelationalRepository(quizQuestions, tx);
+			return repo.createMany(
+				questions.map((mapped, index) => ({
+					...mapped.question,
+					lessonId: Number(lessonId),
+					sortOrder: base + index,
+				})) as any,
+			);
+		});
+
+		await this.reindexLesson(Number(lessonId));
+
+		return {
+			ok: true as const,
+			rows: created.map((question, index) => ({
+				row: questions[index]?.row ?? index + 1,
+				question,
+			})),
+		};
 	};
 
 	getQuestion = async (authData: IAuthData, id: number) => {
@@ -701,7 +901,8 @@ export class QuizService {
 		data: Partial<NewQuizQuestion>,
 	) => {
 		const owned = await this.assertOwnedQuestionCourse(id, authData);
-		await this.assertQuestionsEditable(Number(owned?.lessonId));
+		const lessonId = Number(owned?.lessonId);
+		await this.assertQuestionsEditable(lessonId);
 		/* @info - Whitelist, the way `updateCourse` and `updateLesson` do it.
 		 * `updateQuizQuestionSchema` omits `lessonId`, but that only constrains what
 		 * Zod returns - the controller reads the raw body, so a smuggled `lessonId`
@@ -723,17 +924,43 @@ export class QuizService {
 			if (data[field] !== undefined) (editable as any)[field] = data[field];
 		}
 
-		const question = await this.questions.update(id, editable as any);
+		const question = await withTransaction(async (tx) => {
+			const [parent] = await tx
+				.select({ id: lessons.id })
+				.from(lessons)
+				.where(eq(lessons.id, lessonId))
+				.for("update")
+				.limit(1);
+			if (!parent) throwNotFoundError(LessonMessages.NOT_FOUND);
+
+			await this.assertQuestionsEditableTx(tx, lessonId);
+			const repo = new RelationalRepository(quizQuestions, tx);
+			return repo.update(id, editable as any);
+		});
 		if (question) await this.reindexLesson(question!.lessonId);
 		return question ?? throwNotFoundError(QuizMessages.NOT_FOUND);
 	};
 
 	deleteQuestion = async (authData: IAuthData, id: number): Promise<void> => {
 		const owned = await this.assertOwnedQuestionCourse(id, authData);
-		await this.assertQuestionsEditable(Number(owned?.lessonId));
-		const question = await this.questions.delete(id);
-		if (!question) throwNotFoundError(QuizMessages.NOT_FOUND);
-		await this.reindexLesson(question!.lessonId);
+		const lessonId = Number(owned?.lessonId);
+		await this.assertQuestionsEditable(lessonId);
+
+		const deleted = await withTransaction(async (tx) => {
+			const [parent] = await tx
+				.select({ id: lessons.id })
+				.from(lessons)
+				.where(eq(lessons.id, lessonId))
+				.for("update")
+				.limit(1);
+			if (!parent) throwNotFoundError(LessonMessages.NOT_FOUND);
+
+			await this.assertQuestionsEditableTx(tx, lessonId);
+			const repo = new RelationalRepository(quizQuestions, tx);
+			return repo.delete(id);
+		});
+		if (!deleted) throwNotFoundError(QuizMessages.NOT_FOUND);
+		await this.reindexLesson(lessonId);
 		this.log.info(`Quiz question ${id} deleted`);
 	};
 
@@ -759,6 +986,32 @@ export class QuizService {
 		if (sessions.length > 0) {
 			return throwConflictError(QuizMessages.ASSESSMENT_LOCKED);
 		}
+	};
+
+	/**
+	 * @info - The same lock, read through the transaction's own connection. Calling
+	 * the version above from inside a transaction borrows a second connection from
+	 * the pool while the first is held, and ten of those in flight deadlock it.
+	 */
+	private assertQuestionsEditableTx = async (
+		db: DbClient,
+		lessonId: number,
+	) => {
+		const rows = await db
+			.select({ type: lessons.type })
+			.from(lessons)
+			.where(eq(lessons.id, lessonId))
+			.limit(1);
+		const lessonType = rows[0]?.type;
+		if (lessonType === undefined) throwNotFoundError(LessonMessages.NOT_FOUND);
+		if (lessonType !== "assessment") return;
+
+		const [session] = await db
+			.select({ id: assessmentSessions.id })
+			.from(assessmentSessions)
+			.where(eq(assessmentSessions.lessonId, lessonId))
+			.limit(1);
+		if (session) throwConflictError(QuizMessages.ASSESSMENT_LOCKED);
 	};
 
 	/**

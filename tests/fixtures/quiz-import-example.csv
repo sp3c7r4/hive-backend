@@ -1,0 +1,9 @@
+question,type,answer,options,explanation,points
+What is the capital of Nigeria?,multiple,Abuja,Lagos|Abuja|Kano|Ibadan,Abuja became the capital in 1991.,1
+Which of these is a JavaScript runtime?,multiple,Node.js,Node.js|Django|Laravel|Rails,,2
+"True or false: HTTP is stateless by design.",truefalse,True,,Each request carries everything the server needs.,1
+True or false: a promise can be awaited more than once.,truefalse,True,,Awaiting a resolved promise returns the same value again.,2
+Fill in the blank: the command to install dependencies in Node is npm ___.,fillblank,install,,,1
+What does CSS stand for?,fillblank,Cascading Style Sheets,,,1
+Which keyword declares a block-scoped variable that can be reassigned?,multiple,let,const|let|var|function,const is also block scoped but cannot be reassigned.,3
+The Nigerian naira is divided into 100 of what?,fillblank,kobo,,,1

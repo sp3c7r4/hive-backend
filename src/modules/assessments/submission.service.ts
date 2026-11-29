@@ -10,12 +10,12 @@ import { withPresignedUrl } from "@/helpers/storage.helper";
 import type { IAuthData } from "@/interfaces/auth/auth.interface";
 import { LessonMessages } from "@/modules/courses/course.message";
 import { lessons, modules } from "@/modules/courses/course.model";
-import { assertLessonVisibleTo } from "@/modules/courses/lesson-visibility";
 import {
 	CourseRepository,
 	LessonRepository,
 	ModuleRepository,
 } from "@/modules/courses/course.repository";
+import { assertLessonVisibleTo } from "@/modules/courses/lesson-visibility";
 import { users } from "@/modules/user/user.model";
 import { EmailQueueService } from "@/services/queues/email.queue.service";
 import { serviceLogger } from "@/utils";
@@ -304,7 +304,7 @@ export class AssignmentService {
 						score: body.score,
 						maxScore: (submission as any).maxScore ?? 100,
 						feedback: body.feedback ?? "",
-						dashboardUrl: `${config.server.rootDomain}/dashboard`,
+						dashboardUrl: `${config.siteUrl}/dashboard`,
 					},
 				});
 			}

@@ -1,41 +1,41 @@
 {
-  "version": "7",
-  "dialect": "postgresql",
-  "entries": [
-    {
-      "idx": 0,
-      "version": "7",
-      "when": 1785640668597,
-      "tag": "0000_needy_mad_thinker",
-      "breakpoints": true
-    },
-    {
-      "idx": 1,
-      "version": "7",
-      "when": 1785642712278,
-      "tag": "0001_strange_ultimates",
-      "breakpoints": true
-    },
-    {
-      "idx": 2,
-      "version": "7",
-      "when": 1785665440345,
-      "tag": "0002_shiny_the_captain",
-      "breakpoints": true
-    },
-    {
-      "idx": 3,
-      "version": "7",
-      "when": 1786493647092,
-      "tag": "0003_add_text_lesson_type",
-      "breakpoints": true
-    },
-    {
-      "idx": 4,
-      "version": "7",
-      "when": 1788102119759,
-      "tag": "0004_low_the_fallen",
-      "breakpoints": true
-    }
-  ]
+	"version": "7",
+	"dialect": "postgresql",
+	"entries": [
+		{
+			"idx": 0,
+			"version": "7",
+			"when": 1785640668597,
+			"tag": "0000_needy_mad_thinker",
+			"breakpoints": true
+		},
+		{
+			"idx": 1,
+			"version": "7",
+			"when": 1785642712278,
+			"tag": "0001_strange_ultimates",
+			"breakpoints": true
+		},
+		{
+			"idx": 2,
+			"version": "7",
+			"when": 1785665440345,
+			"tag": "0002_shiny_the_captain",
+			"breakpoints": true
+		},
+		{
+			"idx": 3,
+			"version": "7",
+			"when": 1786493647092,
+			"tag": "0003_add_text_lesson_type",
+			"breakpoints": true
+		},
+		{
+			"idx": 4,
+			"version": "7",
+			"when": 1788102119759,
+			"tag": "0004_low_the_fallen",
+			"breakpoints": true
+		}
+	]
 }

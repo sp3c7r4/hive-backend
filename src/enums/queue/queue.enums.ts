@@ -6,6 +6,7 @@ export enum QueueNames {
 	LESSON_CHUNK = "hive-lesson-chunk",
 	GRADING = "hive-grading",
 	LIVE_RECORDING = "hive-live-recording",
+	MEDIA = "hive-media",
 }
 
 export enum JobNames {
@@ -14,6 +15,7 @@ export enum JobNames {
 	EMBED_LESSON = "embed-lesson-job",
 	GRADE_SUBMISSION = "grade-submission-job",
 	POLL_LIVE_RECORDINGS = "poll-live-recordings-job",
+	DRIVE_INGEST = "drive_ingest",
 }
 
 export enum EmailJobNames {
@@ -28,4 +30,6 @@ export enum EmailJobNames {
 	MEMBERSHIP_APPROVED = "membership-approved",
 	ASSIGNMENT_GRADED = "assignment-graded",
 	WITHDRAWAL_PROCESSED = "withdrawal-processed",
+	BLOG_PUBLISHED = "blog-published",
+	LIVE_SESSION_INVITE = "live-session-invite",
 }

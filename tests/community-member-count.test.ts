@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { connectPostgresDB, getDb } from "@/db/postgres.db";
 import {
 	countActiveMembers,
+	memberPreviews,
 	withActiveMemberCount,
 } from "@/modules/communities/community-member-count";
 
@@ -92,6 +93,15 @@ describe("community member count", () => {
 		const counts = await countActiveMembers([communityId, otherId]);
 		expect(counts.get(communityId)).toBe(2);
 		expect(counts.get(otherId) ?? 0).toBe(0);
+	});
+
+	it("gives a listing the first active members as faces, pending left out", async () => {
+		const faces = await memberPreviews([communityId, otherId]);
+		expect(faces.get(communityId)?.map((f) => f.name)).toEqual([
+			"Mem Active",
+			"Mem Also",
+		]);
+		expect(faces.get(otherId) ?? []).toEqual([]);
 	});
 
 	it("replaces the stale column on a row", async () => {

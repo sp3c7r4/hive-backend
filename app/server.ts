@@ -10,15 +10,16 @@ import { config } from "@/config";
 import { connectPostgresDB, connectRedisDB } from "@/db";
 import { healthCheck } from "@/helpers";
 import { errorHandler, RequestLogger, routeNotFound } from "@/middlewares";
+import { messagingWsHandler } from "@/modules/messaging/messaging.ws";
 import { router } from "@/routes";
 import { EmailQueueService } from "@/services";
-import { LessonChunkQueueService } from "@/services/queues/lesson-chunk.queue.service";
 import { CertificateQueueService } from "@/services/queues/certificate.queue.service";
+import { GradingQueueService } from "@/services/queues/grading.queue.service";
+import { LessonChunkQueueService } from "@/services/queues/lesson-chunk.queue.service";
+import { LiveRecordingQueueService } from "@/services/queues/live-recording.queue.service";
+import { MediaQueueService } from "@/services/queues/media.queue.service";
 import { ReceiptQueueService } from "@/services/queues/receipt.queue.service";
 import { SubscriptionExpiryQueueService } from "@/services/queues/subscription-expiry.queue.service";
-import { GradingQueueService } from "@/services/queues/grading.queue.service";
-import { LiveRecordingQueueService } from "@/services/queues/live-recording.queue.service";
-import { messagingWsHandler } from "@/modules/messaging/messaging.ws";
 import { logger } from "@/utils";
 
 const app = new Hono({
@@ -70,6 +71,7 @@ createBullBoard({
 		new BullMQAdapter(SubscriptionExpiryQueueService.getInstance().getQueue()),
 		new BullMQAdapter(GradingQueueService.getInstance().getQueue()),
 		new BullMQAdapter(LiveRecordingQueueService.getInstance().getQueue()),
+		new BullMQAdapter(MediaQueueService.getInstance().getQueue()),
 	],
 	serverAdapter: bullMQAdapter,
 	options: {

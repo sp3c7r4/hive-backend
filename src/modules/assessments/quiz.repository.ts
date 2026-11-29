@@ -1,5 +1,6 @@
-import { and, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { RelationalRepository } from "@/bases";
+import { getDb } from "@/db/postgres.db";
 import {
 	assessmentSessions,
 	quizAttempts,
@@ -20,8 +21,17 @@ export class QuizQuestionRepository extends RelationalRepository<
 		super(quizQuestions);
 	}
 
+	/**
+	 * @info - Ordered on purpose: the import assigns positions, and without an ORDER BY
+	 * the read hands them back in whatever order the planner chose. The list is small
+	 * (one lesson), so this costs nothing.
+	 */
 	findByLesson = async (lessonId: number) => {
-		return this.findMany(eq(quizQuestions.lessonId, lessonId));
+		return getDb()
+			.select()
+			.from(quizQuestions)
+			.where(eq(quizQuestions.lessonId, lessonId))
+			.orderBy(asc(quizQuestions.sortOrder), asc(quizQuestions.id));
 	};
 }
 

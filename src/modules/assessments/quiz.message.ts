@@ -27,6 +27,26 @@ export const QuizMessages = {
 	 * instructor is stuck until they do it, and resetting the attempts is the only
 	 * thing that lifts the lock. */
 	ASSESSMENT_LOCKED:
-		"Questions cannot be changed once an assessment has been started. Reset the students' attempts first",
+		"Questions cannot be changed once students have started this assessment. Open the Leaderboard tab and use Reset attempt for each student first.",
 	ATTEMPT_RESET: "Attempt reset successfully",
+};
+
+/**
+ * @info - Import a lesson's questions from a file. The messages name what the
+ * instructor can change: the file, the row or the column, never the parser.
+ */
+export const QuizImportMessages = {
+	NO_ROWS: "The file has no question rows",
+	TOO_LARGE: "The file is larger than 2 MB",
+	TOO_MANY_ROWS: "A file can hold at most 500 questions",
+	WRONG_FILE_TYPE: "Upload a CSV or XLSX file",
+	NO_FILE: "Choose a CSV or XLSX file to upload",
+	BAD_FORMAT: "format must be csv or xlsx",
+	/* @info - The controller prefixes "N question(s)", so these must not repeat the noun. */
+	PREVIEWED: "ready to import",
+	IMPORTED: "imported successfully",
+	/* @info - One sentence for a file that has several bad rows; the list itself
+	 * travels beside it. */
+	ROWS_FAILED: (count: number) =>
+		count === 1 ? "1 row could not be read" : `${count} rows could not be read`,
 };

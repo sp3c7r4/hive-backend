@@ -1,11 +1,13 @@
 /**
- * Dev fixture seeder — the accounts you log in as, and a course tree to click
- * through. Re-runnable: it deletes its own namespace and rebuilds it, so the
- * result is the same every time and never doubles up.
+ * Dev fixture seeder — the accounts you log in as, wired together the way the
+ * product expects: an instructor who owns two communities and a course in each,
+ * a student who is a member of both and enrolled in both, and a parent linked to
+ * that student and a member of the community whose course their child is taking.
  *
- * Everything it owns is namespaced — `dev-*@hive.dev`, `dev-*` slugs — and it
- * touches nothing else. Nothing is shared with tests: the test suites create
- * their own fixtures and clean up after themselves.
+ * Re-runnable: it deletes its own fixture (accounts, communities, courses) and
+ * rebuilds it, so the result is the same every time and never doubles up. The
+ * namespace is `dev-*@hive.dev` plus `dev-*` slugs; the `dashboard-case-*`
+ * fixtures belong to another seeder and are left alone.
  *
  * Run it with `npm run seed:dev` after `npm run migrate`.
  */
@@ -22,14 +24,11 @@ const row = async (sql: string, params: unknown[] = []) =>
 	(await rows(sql, params))[0];
 
 /** @info - One password for every dev account. It is in this file on purpose:
- *         it is a local fixture, and needing to remember four of them is worse
- *         than needing to remember one. */
+ *         it is a local fixture, and remembering four is worse than one. */
 const DEV_PASSWORD = "Dev@1234";
 
-/**
- * @info - `hive.dev` rather than a `.com`: a seeded address should never be
- *         something that could route to a real mailbox if a dev flow sends mail.
- */
+/** @info - `hive.dev` rather than a `.com`: a seeded address should never be
+ *         something that could route to a real mailbox if a dev flow sends mail. */
 const DOMAIN = "hive.dev";
 
 const ACCOUNTS = [
@@ -55,13 +54,6 @@ const ACCOUNTS = [
 		role: "student",
 	},
 	{
-		key: "student2",
-		first: "Ada",
-		last: "Second",
-		email: `dev-student2@${DOMAIN}`,
-		role: "student",
-	},
-	{
 		key: "parent",
 		first: "Dev",
 		last: "Parent",
@@ -70,11 +62,14 @@ const ACCOUNTS = [
 	},
 ] as const;
 
-const COMMUNITY_SLUG = "dev-community";
-const COURSE_SLUGS = [
-	"dev-course-start",
-	"dev-course-paid",
-	"dev-course-draft",
+/** @info - The fixture's own rows, matched by email so a half-seeded database
+ *         from an older run is cleaned up too, not only what this version writes. */
+const FIXTURE_EMAILS = [
+	`dev-admin@${DOMAIN}`,
+	`dev-instructor@${DOMAIN}`,
+	`dev-student@${DOMAIN}`,
+	`dev-student2@${DOMAIN}`,
+	`dev-parent@${DOMAIN}`,
 ];
 
 /* ---------------------------------------------------------------- */
@@ -105,6 +100,39 @@ if (!preflight?.has_assessment || !preflight?.has_time_limit) {
 }
 
 /* ---------------------------------------------------------------- */
+/*  Clear the old fixture                                            */
+/* ---------------------------------------------------------------- */
+
+/* @info - courses.instructor_id and communities.owner_id are ON DELETE RESTRICT,
+ * so the owned rows go first; deleting the users then cascades memberships,
+ * enrolments, progress, attempts, submissions, links and profile rows. */
+await rows(
+	`DELETE FROM courses WHERE instructor_id IN
+		(SELECT id FROM users WHERE email = ANY($1))`,
+	[FIXTURE_EMAILS],
+);
+await rows(
+	`DELETE FROM communities WHERE owner_id IN
+		(SELECT id FROM users WHERE email = ANY($1))`,
+	[FIXTURE_EMAILS],
+);
+/* @info - Anything an old run left owned by someone else but keeping the fixture's
+ * slugs (a hand-made course dropped into dev-community) would otherwise collide
+ * with the inserts below. */
+await rows(
+	`DELETE FROM courses WHERE slug IN
+		('dev-web-foundations', 'dev-sql-for-analysts', 'dev-course-start',
+		 'dev-course-paid', 'dev-course-draft')`,
+);
+await rows(
+	`DELETE FROM communities WHERE slug IN ('dev-academy', 'dev-data-guild', 'dev-community')`,
+);
+await rows(
+	`DELETE FROM users WHERE email = ANY($1)`,
+	[FIXTURE_EMAILS],
+);
+
+/* ---------------------------------------------------------------- */
 /*  Accounts                                                         */
 /* ---------------------------------------------------------------- */
 
@@ -119,45 +147,32 @@ for (const account of ACCOUNTS) {
 	const created = await row(
 		`INSERT INTO users (first_name, last_name, email, password_hash, onboarded)
 		 VALUES ($1, $2, $3, $4, true)
-		 ON CONFLICT (lower(email)) DO UPDATE SET
-			first_name = EXCLUDED.first_name,
-			last_name = EXCLUDED.last_name,
-			password_hash = EXCLUDED.password_hash,
-			onboarded = true,
-			deleted_at = NULL
 		 RETURNING id`,
 		[account.first, account.last, account.email, passwordHash],
 	);
 	userIds[account.key] = created.id as number;
 
-	/* @info - Roles are replaced, not merged: migration 0027 allows one non-admin
-	 * role per user, so re-seeding an account whose role changed would otherwise
-	 * hit `uq_user_role_single_working` and stop the seed. */
-	await rows(`DELETE FROM user_roles WHERE user_id = $1 AND role <> 'admin'`, [
+	await rows(`INSERT INTO user_roles (user_id, role) VALUES ($1, $2)`, [
 		created.id,
+		account.role,
 	]);
-	await rows(
-		`INSERT INTO user_roles (user_id, role) VALUES ($1, $2)
-		 ON CONFLICT (user_id, role) DO NOTHING`,
-		[created.id, account.role],
-	);
 }
 
-/* @info - `instructor_profiles` needs a row per instructor. */
+/* @info - `instructor_profiles` needs a row per instructor, and the admin also
+ * holds the instructor role: `requireInstructor` gates the course builder by
+ * reading user_roles. */
 for (const [key, isAdmin] of [
 	["admin", true],
 	["instructor", false],
 ] as const) {
-	const userId = userIds[key];
 	await rows(
-		`UPDATE instructor_profiles SET is_admin = $2 WHERE user_id = $1`,
-		[userId, isAdmin],
+		`INSERT INTO user_roles (user_id, role) VALUES ($1, 'instructor')
+		 ON CONFLICT (user_id, role) DO NOTHING`,
+		[userIds[key]],
 	);
 	await rows(
-		`INSERT INTO instructor_profiles (user_id, is_admin)
-		 SELECT $1, $2
-		 WHERE NOT EXISTS (SELECT 1 FROM instructor_profiles WHERE user_id = $1)`,
-		[userId, isAdmin],
+		`INSERT INTO instructor_profiles (user_id, is_admin) VALUES ($1, $2)`,
+		[userIds[key], isAdmin],
 	);
 }
 
@@ -171,61 +186,77 @@ const userId = (key: string): number => {
 
 const instructorId = userId("instructor");
 const studentId = userId("student");
-const student2Id = userId("student2");
-
-/* @info - The admin also holds the instructor role: `requireInstructor` gates the
- * instructor screens by reading user_roles, and migration 0027 allows an admin
- * plus one non-admin role per user. Otherwise an admin login could not open the
- * course builder. */
-await rows(
-	`INSERT INTO user_roles (user_id, role) VALUES ($1, 'instructor')
-	 ON CONFLICT (user_id, role) DO NOTHING`,
-	[userId("admin")],
-);
+const parentId = userId("parent");
 
 /* ---------------------------------------------------------------- */
-/*  Reset this seeder's own namespace                                */
+/*  Communities                                                      */
 /* ---------------------------------------------------------------- */
 
-/* @info - Delete and rebuild rather than upsert every child row: the tree is
- * ten-odd tables deep and a partial re-run is the one state that must not exist.
- * Deleting the courses cascades modules, lessons, questions, attempts, sessions,
- * enrolments and progress. Nothing outside these slugs is touched. */
-await rows(`DELETE FROM courses WHERE slug = ANY($1)`, [COURSE_SLUGS]);
+const makeCommunity = async (input: {
+	slug: string;
+	name: string;
+	description: string;
+	isPaid?: boolean;
+	price?: number;
+}) =>
+	(
+		await row(
+			`INSERT INTO communities (
+				owner_id, name, slug, visibility, description, category,
+				is_paid, price, requires_approval
+			 )
+			 VALUES ($1, $2, $3, 'public', $4, 'Development', $5, $6, false)
+			 RETURNING id`,
+			[
+				instructorId,
+				input.name,
+				input.slug,
+				input.description,
+				input.isPaid ?? false,
+				input.price ?? null,
+			],
+		)
+	).id as number;
 
-try {
-	await rows(`DELETE FROM communities WHERE slug = $1`, [COMMUNITY_SLUG]);
-} catch (e: any) {
-	/* @info - A course made by hand in this community blocks the delete
-	 * (courses.community_id is ON DELETE RESTRICT). Reuse it instead of failing. */
-	if (e?.code !== "23503") throw e;
-	console.log("• dev-community kept: something else still references it");
-}
-
-/* ---------------------------------------------------------------- */
-/*  Community                                                        */
-/* ---------------------------------------------------------------- */
-
-const community = await row(
-	`INSERT INTO communities (owner_id, name, slug, visibility, description)
-	 VALUES ($1, 'Dev Community', $2, 'public', 'Seeded community for local work.')
-	 RETURNING id`,
-	[instructorId, COMMUNITY_SLUG],
-);
-const communityId = community.id as number;
-
-for (const [userId, role, memberRole] of [
-	[instructorId, "instructor", "owner"],
-	[studentId, "student", "member"],
-	[student2Id, "student", "member"],
-] as const) {
-	await rows(
+const joinCommunity = async (
+	communityId: number,
+	memberId: number,
+	role: "instructor" | "student" | "parent",
+	memberRole: "owner" | "member",
+) =>
+	rows(
 		`INSERT INTO community_members (community_id, user_id, role, member_role, status)
 		 VALUES ($1, $2, $3, $4, 'active')
 		 ON CONFLICT (community_id, user_id) DO NOTHING`,
-		[communityId, userId, role, memberRole],
+		[communityId, memberId, role, memberRole],
 	);
-}
+
+/* @info - Two communities, the cap this fixture is allowed: one free and public,
+ * one paid, both owned by the same instructor so the instructor dashboard has a
+ * real portfolio. */
+const academyId = await makeCommunity({
+	slug: "dev-academy",
+	name: "Dev Academy",
+	description:
+		"A free community for people learning to build for the web, one project at a time.",
+});
+const guildId = await makeCommunity({
+	slug: "dev-data-guild",
+	name: "Data Guild",
+	description: "Weekly SQL and analytics practice with feedback on real datasets.",
+	isPaid: true,
+	price: 200_000,
+});
+
+/* @info - The student is in BOTH communities, because they are enrolled in a
+ * course in each and a course's chat is gated on membership. The parent is in the
+ * academy only: it is the community whose course their child is taking, so the
+ * parent screens have something to open and nothing they should not see. */
+await joinCommunity(academyId, instructorId, "instructor", "owner");
+await joinCommunity(academyId, studentId, "student", "member");
+await joinCommunity(academyId, parentId, "parent", "member");
+await joinCommunity(guildId, instructorId, "instructor", "owner");
+await joinCommunity(guildId, studentId, "student", "member");
 
 /* ---------------------------------------------------------------- */
 /*  Courses                                                          */
@@ -236,9 +267,9 @@ const makeCourse = async (input: {
 	title: string;
 	subtitle: string;
 	description: string;
+	communityId: number;
 	price: number;
 	isFree: boolean;
-	status: "draft" | "published";
 }) =>
 	(
 		await row(
@@ -248,51 +279,40 @@ const makeCourse = async (input: {
 				offer_certificate, min_completion_percent, min_quiz_score_percent
 			 )
 			 VALUES ($1, $2, $3, $4, $5, $6, 'Development', 'beginner', 'public',
-				$7, $8, $9, true, 80, 70)
+				$7, $8, 'published', true, 80, 70)
 			 RETURNING id`,
 			[
 				instructorId,
-				communityId,
+				input.communityId,
 				input.title,
 				input.slug,
 				input.subtitle,
 				input.description,
 				input.price,
 				input.isFree,
-				input.status,
 			],
 		)
 	).id as number;
 
-const startCourseId = await makeCourse({
-	slug: "dev-course-start",
-	title: "Dev Course — Getting Started",
-	subtitle: "Every lesson type, end to end",
+const webCourseId = await makeCourse({
+	slug: "dev-web-foundations",
+	title: "Web Foundations",
+	subtitle: "Build your first page, then your first app",
 	description:
-		"Seeded course with text, video, quiz, assessment and assignment lessons.",
+		"HTML, CSS and the shape of a React app, with a quiz, an assessment and a capstone.",
+	communityId: academyId,
 	price: 0,
 	isFree: true,
-	status: "published",
 });
-
-const paidCourseId = await makeCourse({
-	slug: "dev-course-paid",
-	title: "Dev Course — Paid",
-	subtitle: "Exercises the checkout gate",
-	description: "Nothing is enrolled in this one, so it shows the paywall.",
-	price: 50_000,
+const sqlCourseId = await makeCourse({
+	slug: "dev-sql-for-analysts",
+	title: "SQL for Analysts",
+	subtitle: "Ask real questions of real tables",
+	description:
+		"Selecting, joining and grouping, practised on a small warehouse you can query.",
+	communityId: guildId,
+	price: 500_000,
 	isFree: false,
-	status: "published",
-});
-
-const draftCourseId = await makeCourse({
-	slug: "dev-course-draft",
-	title: "Dev Course — Draft",
-	subtitle: "Not visible to students",
-	description: "A draft, so it stays out of Explore and out of certificates.",
-	price: 0,
-	isFree: true,
-	status: "draft",
 });
 
 const makeModule = async (courseId: number, title: string, sortOrder: number) =>
@@ -312,14 +332,17 @@ const makeLesson = async (input: {
 	freePreview?: boolean;
 	videoUrl?: string | null;
 	timeLimitMinutes?: number | null;
+	/** @info - Text lessons are read out of `description`, which the editor writes
+	 * as HTML; a text lesson without it renders "No content yet". */
+	description?: string;
 }) =>
 	(
 		await row(
 			`INSERT INTO lessons (
 				module_id, title, type, sort_order, status, free_preview,
-				duration, video_url, time_limit_minutes
+				duration, video_url, time_limit_minutes, description
 			 )
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 			 RETURNING id`,
 			[
 				input.moduleId,
@@ -331,6 +354,7 @@ const makeLesson = async (input: {
 				"10 min",
 				input.videoUrl ?? null,
 				input.timeLimitMinutes ?? null,
+				input.description ?? null,
 			],
 		)
 	).id as number;
@@ -352,17 +376,21 @@ const insertQuestions = async (
 	return ids;
 };
 
-/* ── Getting Started: two modules, one of every lesson type ───── */
+/* ── Web Foundations: one of every lesson type ────────────────── */
 
-const foundations = await makeModule(startCourseId, "Foundations", 0);
+const foundations = await makeModule(webCourseId, "Foundations", 0);
 const welcomeLessonId = await makeLesson({
 	moduleId: foundations,
 	title: "Welcome",
 	type: "text",
 	sortOrder: 0,
 	freePreview: true,
+	description: `<h2>Welcome to Web Foundations</h2>
+<p>This course takes you from an empty file to a page you can put in front of people. Every lesson is short on purpose: read it, do the exercise, move on.</p>
+<p>You will need a browser and a code editor. Nothing else.</p>
+<ul><li>Foundations: how the page is built</li><li>Graded work: the quiz, the assessment and the capstone</li></ul>`,
 });
-const videoLessonId = await makeLesson({
+const howItWorksLessonId = await makeLesson({
 	moduleId: foundations,
 	title: "How the course works",
 	type: "video",
@@ -370,7 +398,7 @@ const videoLessonId = await makeLesson({
 	videoUrl: "https://example.test/dev/welcome.mp4",
 });
 
-const gradedWork = await makeModule(startCourseId, "Graded work", 1);
+const gradedWork = await makeModule(webCourseId, "Graded work", 1);
 const quizLessonId = await makeLesson({
 	moduleId: gradedWork,
 	title: "Module quiz",
@@ -425,13 +453,6 @@ const assessmentQuestionIds = await insertQuestions(
 	ASSESSMENT_QUESTIONS,
 );
 
-/** @info - Checked read: an empty list here would seed an assessment with no
- *  paper, which the screens would then show as "no questions yet". */
-const firstAssessmentQuestion = ASSESSMENT_QUESTIONS[0];
-if (!firstAssessmentQuestion) {
-	throw new Error("seed: the assessment question list is empty");
-}
-
 const assignmentLessonId = await makeLesson({
 	moduleId: gradedWork,
 	title: "Capstone submission",
@@ -440,7 +461,7 @@ const assignmentLessonId = await makeLesson({
 });
 
 /* @info - One draft lesson so the "drafts do not count" rule is visible without
- * having to author one by hand. */
+ * authoring one by hand. */
 await makeLesson({
 	moduleId: gradedWork,
 	title: "Coming soon (draft)",
@@ -449,32 +470,48 @@ await makeLesson({
 	status: "draft",
 });
 
-/* ── The other two courses need only to exist ─────────────────── */
+/* ── SQL for Analysts: enough to open and click ───────────────── */
 
-const paidModule = await makeModule(paidCourseId, "What you get", 0);
-await makeLesson({
-	moduleId: paidModule,
-	title: "Preview lesson",
+const sqlModule = await makeModule(sqlCourseId, "Querying", 0);
+const sqlWelcomeLessonId = await makeLesson({
+	moduleId: sqlModule,
+	title: "Your first select",
 	type: "text",
 	sortOrder: 0,
 	freePreview: true,
+	description: `<h2>Your first select</h2>
+<p>A query starts with what you want back. <code>select * from orders</code> returns every column of every row, which is rarely what you need.</p>
+<p>Name the columns instead, then narrow the rows with a <code>where</code> clause. That is the whole shape of most analytics work.</p>`,
+});
+await makeLesson({
+	moduleId: sqlModule,
+	title: "Grouping and counting",
+	type: "video",
+	sortOrder: 1,
+	videoUrl: "https://example.test/dev/sql.mp4",
 });
 
-const draftModule = await makeModule(draftCourseId, "Draft module", 0);
-await makeLesson({
-	moduleId: draftModule,
-	title: "Draft lesson",
-	type: "text",
-	sortOrder: 0,
-	status: "draft",
-});
+/* @info - The app increments communities.course_count when a course is created
+ * through it; a raw insert skips that, and the community page reads the column.
+ * Without this the seeded community shows "Courses (0)" with a course inside it. */
+/* @info - member_count is written once as 1 at creation and never maintained, so
+ * a raw insert leaves it lying. The screens count from community_members, but the
+ * column is what a fresh checkout without migration history shows. */
+await rows(
+	`UPDATE communities c
+	 SET course_count = (SELECT count(*) FROM courses co WHERE co.community_id = c.id),
+	     member_count = (SELECT count(*) FROM community_members m
+	                     WHERE m.community_id = c.id AND m.status = 'active')
+	 WHERE c.id IN ($1, $2)`,
+	[academyId, guildId],
+);
 
 /* ---------------------------------------------------------------- */
 /*  Enrolment, progress, attempts and sessions                       */
 /* ---------------------------------------------------------------- */
 
 const enroll = async (
-	userId: number,
+	userId_: number,
 	courseId: number,
 	progressPercent: number,
 ) =>
@@ -484,12 +521,14 @@ const enroll = async (
 			 VALUES ($1, $2, $3)
 			 ON CONFLICT (user_id, course_id) DO UPDATE SET progress_percent = EXCLUDED.progress_percent
 			 RETURNING id`,
-			[userId, courseId, progressPercent],
+			[userId_, courseId, progressPercent],
 		)
 	).id as number;
 
-const studentEnrollmentId = await enroll(studentId, startCourseId, 40);
-const secondEnrollmentId = await enroll(student2Id, startCourseId, 20);
+/* @info - The student is enrolled in both courses, so no screen greets them with
+ * "you are not enrolled". One is well under way, one has just started. */
+const webEnrollmentId = await enroll(studentId, webCourseId, 40);
+await enroll(studentId, sqlCourseId, 0);
 
 const completeLesson = async (enrollmentId: number, lessonId: number) => {
 	await rows(
@@ -500,14 +539,8 @@ const completeLesson = async (enrollmentId: number, lessonId: number) => {
 	);
 };
 
-/* @info - The first student is two lessons in and has taken the quiz and the
- * assessment; the second is one lesson in with an assessment still open. Between
- * them, every state the feature has is on screen: a ranked row, a graded quiz in
- * the grading tab, a half-finished attempt that must NOT appear there, and
- * lessons left to unlock. */
-await completeLesson(studentEnrollmentId, welcomeLessonId);
-await completeLesson(studentEnrollmentId, videoLessonId);
-await completeLesson(secondEnrollmentId, welcomeLessonId);
+await completeLesson(webEnrollmentId, welcomeLessonId);
+await completeLesson(webEnrollmentId, howItWorksLessonId);
 
 const seedAnswer = async (input: {
 	userId: number;
@@ -518,8 +551,7 @@ const seedAnswer = async (input: {
 }) =>
 	rows(
 		`INSERT INTO quiz_attempts (user_id, lesson_id, question_id, selected_answer, is_correct, attempted_at)
-		 VALUES ($1, $2, $3, $4, $5, now())
-		 ON CONFLICT DO NOTHING`,
+		 VALUES ($1, $2, $3, $4, $5, now())`,
 		[
 			input.userId,
 			input.lessonId,
@@ -529,14 +561,9 @@ const seedAnswer = async (input: {
 		],
 	);
 
-/** @info - Record one answer against a question named by its text.
- *
- *  Pairing by text rather than by index means the question lists above can be
- *  reordered without silently attaching a student's answer to the wrong question —
- *  the failure is a thrown error, not a wrong score.
- *
- *  `graded` is false for autosave, which does not score: an open assessment's rows
- *  carry no verdict until the attempt closes and the server grades them. */
+/** @info - Record one answer against a question named by its text, so the
+ *  question lists can be reordered without attaching an answer to the wrong
+ *  question: the failure is a thrown error, not a wrong score. */
 const answerQuestion = async (input: {
 	userId: number;
 	lessonId: number;
@@ -564,10 +591,8 @@ const answerQuestion = async (input: {
 	});
 };
 
-/* @info - Two of three right on the quiz: the grading tab shows a real score, and
- * the certificate gate sees a quiz that was attempted but not passed (70%). */
-/* @info - Two of three right: the grading tab shows a real score, and the
- * certificate gate sees a quiz that was attempted and not passed. */
+/* @info - Two of three right on the quiz: the grading tab shows a real score and
+ * the certificate gate sees a quiz attempted but not passed. */
 await answerQuestion({
 	userId: studentId,
 	lessonId: quizLessonId,
@@ -590,8 +615,8 @@ await answerQuestion({
 	graded: true,
 });
 
-/* @info - A SUBMITTED assessment, graded: this is what makes the certificate gate
- * and (later) the leaderboard count it. Both answers right, so the pass is real. */
+/* @info - A submitted, graded assessment: this is what the certificate gate reads
+ * and what a leaderboard would count. Both answers right, so the pass is real. */
 await rows(
 	`INSERT INTO assessment_sessions (user_id, lesson_id, started_at, submitted_at)
 	 VALUES ($1, $2, now() - interval '25 minutes', now() - interval '5 minutes')
@@ -609,45 +634,60 @@ for (const question of ASSESSMENT_QUESTIONS) {
 	});
 }
 
-/* @info - An OPEN assessment with one answer saved: it must be invisible to the
- * certificate gate and to the grading tab until the session closes, and the
- * student's screen must offer Resume rather than Start. */
-await rows(
-	`INSERT INTO assessment_sessions (user_id, lesson_id, started_at, submitted_at)
-	 VALUES ($1, $2, now() - interval '2 minutes', NULL)
-	 ON CONFLICT (user_id, lesson_id) DO UPDATE SET
-		started_at = EXCLUDED.started_at, submitted_at = NULL`,
-	[student2Id, assessmentLessonId],
-);
-await answerQuestion({
-	userId: student2Id,
-	lessonId: assessmentLessonId,
-	questionText: firstAssessmentQuestion.text,
-	selectedAnswer: "ls",
-	/* @info - Ungraded on purpose: autosave does not score, and an expired attempt
-	 * is graded later, on read. */
-	graded: false,
-});
-
-/* @info - The parent is linked to the first student, so a parent-scoped screen has
- * something to show instead of an empty account. */
-await rows(
-	`INSERT INTO parent_child_links (parent_id, student_id, linked_email, status)
-	 VALUES ($1, $2, $3, 'active')
-	 ON CONFLICT (parent_id, student_id) DO UPDATE SET status = 'active'`,
-	[userId("parent"), studentId, ACCOUNTS[2].email],
-);
-
 await rows(
 	`INSERT INTO assignment_submissions (user_id, lesson_id, text, status, submitted_at)
-	 VALUES ($1, $2, $3, 'submitted', now())
-	 ON CONFLICT (user_id, lesson_id) DO UPDATE SET
-		text = EXCLUDED.text, status = 'submitted', submitted_at = now()`,
+	 VALUES ($1, $2, $3, 'submitted', now())`,
 	[
 		studentId,
 		assignmentLessonId,
-		"Seeded submission: my capstone lives in a repository, see the description.",
+		"Seeded submission: the capstone lives in a repository, see the description.",
 	],
+);
+
+/* @info - The parent is linked to the student and approved, so a parent-scoped
+ * screen has a child to show instead of an empty account. */
+await rows(
+	`INSERT INTO parent_child_links (parent_id, student_id, linked_email, status)
+	 VALUES ($1, $2, $3, 'active')`,
+	[parentId, studentId, ACCOUNTS[2].email],
+);
+
+/* @info - One direct message from the instructor so Messages is not empty on the
+ * first login. */
+const [conversation] = await rows(
+	`INSERT INTO conversations (type, title) VALUES ('direct', NULL) RETURNING id`,
+);
+if (conversation) {
+	await rows(
+		`INSERT INTO conversation_participants (conversation_id, user_id, role)
+		 VALUES ($1, $2, 'instructor'), ($1, $3, 'student')`,
+		[conversation.id, instructorId, studentId],
+	);
+	await rows(
+		`INSERT INTO messages (conversation_id, sender_id, type, content)
+		 VALUES ($1, $2, 'text', $3)`,
+		[
+			conversation.id,
+			instructorId,
+			"Welcome aboard. Post your capstone link here when you have it.",
+		],
+	);
+}
+
+/* @info - Other dev fixtures (the dashboard-case-* family) add the dev accounts
+ * to their own communities and courses. The dev login is meant to be exactly two
+ * communities and two courses, so stray memberships and enrolments are removed:
+ * without this, "My Communities" greets you with nine and none of them explain
+ * where they came from. */
+await rows(
+	`DELETE FROM community_members
+	 WHERE user_id = ANY($1::int[]) AND community_id NOT IN ($2, $3)`,
+	[[instructorId, studentId, parentId, userId("admin")], academyId, guildId],
+);
+await rows(
+	`DELETE FROM enrollments
+	 WHERE user_id = ANY($1::int[]) AND course_id NOT IN ($2, $3)`,
+	[[instructorId, studentId, parentId, userId("admin")], webCourseId, sqlCourseId],
 );
 
 /* ---------------------------------------------------------------- */
@@ -655,85 +695,112 @@ await rows(
 /* ---------------------------------------------------------------- */
 
 /**
- * @info - Verify what was seeded, by counting it.
- *
- * A seeder that half-finishes is worse than one that fails: the screens look
- * populated and the missing rows surface later as a mystery. These are the
- * invariants a login depends on, checked against the database rather than
- * assumed from the inserts above.
+ * @info - Verify what was seeded, by counting it. A seeder that half-finishes is
+ * worse than one that fails: the screens look populated and the missing rows
+ * surface later as a mystery.
  */
-const expectAtLeast = async (
+const expectCount = async (
 	label: string,
 	sql: string,
 	expected: number,
 	params: unknown[] = [],
 ) => {
-	const found = (await row(sql, params))?.n ?? 0;
-	if (Number(found) < expected) {
+	const found = Number((await row(sql, params))?.n ?? 0);
+	if (found !== expected) {
 		throw new Error(
-			`seed: expected at least ${expected} ${label}, found ${found}. The database may be in a partial state — re-run the seed.`,
+			`seed: expected ${expected} ${label}, found ${found}. Re-run the seed.`,
 		);
 	}
-	return Number(found);
+	return found;
 };
 
-await expectAtLeast(
+await expectCount(
 	"dev accounts",
-	`SELECT count(*)::int n FROM users WHERE email LIKE '%@${DOMAIN}'`,
+	`SELECT count(*)::int n FROM users WHERE email = ANY($1)`,
 	ACCOUNTS.length,
+	[FIXTURE_EMAILS],
 );
-await expectAtLeast(
-	"seeded courses",
-	`SELECT count(*)::int n FROM courses WHERE slug = ANY($1)`,
-	COURSE_SLUGS.length,
-	[COURSE_SLUGS],
-);
-await expectAtLeast(
-	"published lessons in the getting-started course",
-	`SELECT count(*)::int n FROM lessons l JOIN modules m ON m.id = l.module_id
-	 WHERE m.course_id = $1 AND l.status = 'published'`,
-	5,
-	[startCourseId],
-);
-await expectAtLeast(
-	"enrolments in the getting-started course",
-	`SELECT count(*)::int n FROM enrollments WHERE course_id = $1`,
+await expectCount(
+	"communities",
+	`SELECT count(*)::int n FROM communities WHERE id = ANY($1::int[])`,
 	2,
-	[startCourseId],
+	[[academyId, guildId]],
 );
-await expectAtLeast(
-	"assessment sessions",
-	`SELECT count(*)::int n FROM assessment_sessions`,
+await expectCount(
+	"courses",
+	`SELECT count(*)::int n FROM courses WHERE id = ANY($1::int[])`,
 	2,
+	[[webCourseId, sqlCourseId]],
+);
+await expectCount(
+	"student memberships",
+	`SELECT count(*)::int n FROM community_members
+	 WHERE user_id = $1 AND status = 'active'`,
+	2,
+	[studentId],
+);
+await expectCount(
+	"parent memberships",
+	`SELECT count(*)::int n FROM community_members
+	 WHERE user_id = $1 AND status = 'active'`,
+	1,
+	[parentId],
+);
+await expectCount(
+	"student enrolments",
+	`SELECT count(*)::int n FROM enrollments WHERE user_id = $1`,
+	2,
+	[studentId],
+);
+await expectCount(
+	"parent link",
+	`SELECT count(*)::int n FROM parent_child_links
+	 WHERE parent_id = $1 AND student_id = $2 AND status = 'active'`,
+	1,
+	[parentId, studentId],
+);
+/* @info - Every course sits in a community the student can already see and every
+ * course has at least one published lesson: this is the check that catches the
+ * "not part of the community" experience before a human does. */
+await expectCount(
+	"courses in a community the student belongs to",
+	`SELECT count(*)::int n FROM courses c
+	 JOIN community_members m ON m.community_id = c.community_id
+	 WHERE c.id = ANY($1::int[]) AND m.user_id = $2 AND m.status = 'active'`,
+	2,
+	[[webCourseId, sqlCourseId], studentId],
+);
+await expectCount(
+	"published lessons",
+	`SELECT count(*)::int n FROM lessons l
+	 JOIN modules m ON m.id = l.module_id
+	 WHERE m.course_id = ANY($1::int[]) AND l.status = 'published'`,
+	7,
+	[[webCourseId, sqlCourseId]],
 );
 
 /* ---------------------------------------------------------------- */
 /*  What you got                                                     */
 /* ---------------------------------------------------------------- */
 
-const publishedLessons = await rows(
-	`SELECT count(*)::int n FROM lessons l
-	 JOIN modules m ON m.id = l.module_id
-	 WHERE m.course_id = $1 AND l.status = 'published'`,
-	[startCourseId],
-);
-
 console.log(`
-✅ Seeded. Log in with any of these — password for all of them: ${DEV_PASSWORD}
+✅ Seeded. Password for every account: ${DEV_PASSWORD}
 
    dev-admin@${DOMAIN}        admin (also holds the instructor role)
-   dev-instructor@${DOMAIN}   instructor — owns every seeded course
-   dev-student@${DOMAIN}      student    — enrolled, quiz + assessment taken
-   dev-student2@${DOMAIN}     student    — enrolled, assessment still open
-   dev-parent@${DOMAIN}       parent
+   dev-instructor@${DOMAIN}   instructor — owns both communities and both courses
+   dev-student@${DOMAIN}      student    — member of both, enrolled in both
+   dev-parent@${DOMAIN}       parent     — member of Dev Academy, linked to the student
 
-   Course "Dev Course — Getting Started" (slug dev-course-start)
-     ${publishedLessons[0]?.n ?? 0} published lessons + 1 draft, ${quizQuestionIds.length} quiz questions, ${assessmentQuestionIds.length} assessment questions (30 min limit)
-   Course "Dev Course — Paid"  (slug dev-course-paid)  paywall, nobody enrolled
-   Course "Dev Course — Draft" (slug dev-course-draft) hidden from students
-   Community "Dev Community" (slug ${COMMUNITY_SLUG}) with both students as members
+   Community "Dev Academy"   (slug dev-academy)    free, public
+     Course "Web Foundations" (slug dev-web-foundations) free — ${quizQuestionIds.length} quiz questions, ${assessmentQuestionIds.length} assessment questions (30 min), 1 draft lesson
+   Community "Data Guild"    (slug dev-data-guild) paid ₦2,000 / month
+     Course "SQL for Analysts" (slug dev-sql-for-analysts) ₦5,000 — student enrolled, just started
 
-   ids: community=${communityId} start=${startCourseId} paid=${paidCourseId} draft=${draftCourseId}
+   Student progress: 2 of 5 published lessons complete in Web Foundations,
+   quiz 2/3, assessment submitted and graded, capstone submitted.
+
+   ids: communities=${academyId},${guildId} courses=${webCourseId},${sqlCourseId}
+        lessons=welcome ${welcomeLessonId}, sql ${sqlWelcomeLessonId}
 `);
 
 await pool.end();

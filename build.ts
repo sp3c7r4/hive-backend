@@ -116,6 +116,7 @@ async function build() {
 		entryPoints: [
 			"./app/server.ts",
 			"./app/init.workers.ts",
+			"./app/init.media-worker.ts",
 			"./app/migrate.ts",
 		],
 		outdir: "./dist",
@@ -170,6 +171,7 @@ const __dirname = __hivePath.dirname(__filename);`,
 	for (const file of [
 		"./dist/server.js",
 		"./dist/init.workers.js",
+		"./dist/init.media-worker.js",
 		"./dist/migrate.js",
 	]) {
 		const content = await readFile(file, "utf-8");

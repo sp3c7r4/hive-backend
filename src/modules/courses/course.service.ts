@@ -1,14 +1,25 @@
-import { and, asc, desc, eq, isNotNull, isNull, sql } from "drizzle-orm";
+import {
+	and,
+	asc,
+	desc,
+	eq,
+	inArray,
+	isNotNull,
+	isNull,
+	sql,
+} from "drizzle-orm";
 import { RelationalRepository } from "@/bases";
 import { getDb } from "@/db/postgres.db";
 import { LessonMeetingType, LessonType, UserRole } from "@/enums";
 import { withPresignedUrl, withTransaction } from "@/helpers";
 import {
 	throwBadRequestError,
+	throwConflictError,
 	throwForbiddenError,
 	throwNotFoundError,
 } from "@/helpers/errors/throw-errors";
 import { isGoogleDriveLink } from "@/helpers/google-drive.helper";
+import { sanitizeRichText } from "@/helpers/sanitize-html.helper";
 import type { IAuthData } from "@/interfaces/auth/auth.interface";
 import {
 	type LeaderboardModule,
@@ -18,6 +29,11 @@ import {
 } from "@/modules/assessments/leaderboard";
 import { communities } from "@/modules/communities/community.model";
 import { assertPublishTarget } from "@/modules/communities/community-publish-target";
+import {
+	lessonStudentWork,
+	moduleLessonRows,
+	studentWorkSummary,
+} from "./lesson-work";
 import { isModuleLocked, unlockAtFrom } from "./module-unlock";
 
 /**
@@ -132,6 +148,11 @@ function assertSameIdSet(
 
 export class CourseService {
 	private static instance: CourseService;
+
+	/* @info - The delete guard's database reads, kept on the instance so the
+	 * ownership unit tests (stubbed repositories, no database) can replace them.
+	 * The real counts are covered by tests/lesson-delete-guard.test.ts. */
+	lessonWork = { lessonStudentWork, moduleLessonRows };
 	private coursesRepo: CourseRepository;
 	private modulesRepo: ModuleRepository;
 	private lessonsRepo: LessonRepository;
@@ -241,9 +262,7 @@ export class CourseService {
 		 * order (lesson sort order, then lesson id), which is not the module-major order
 		 * the cards use. */
 		const assessments = lessons
-			.filter(
-				(lesson) => lesson.status !== "draft" && lesson.questionCount > 0,
-			)
+			.filter((lesson) => lesson.status !== "draft" && lesson.questionCount > 0)
 			.sort((a, b) => a.sortOrder - b.sortOrder || a.lessonId - b.lessonId)
 			.map((lesson) => ({ lessonId: lesson.lessonId, title: lesson.title }));
 		const totals = new Map(lessons.map((l) => [l.lessonId, l.questionCount]));
@@ -290,7 +309,10 @@ export class CourseService {
 					moduleId: card.moduleId,
 					title: card.title,
 					assessments: cardAssessments,
-					...rankLeaderboard({ assessments: cardAssessments, students: forStudents }),
+					...rankLeaderboard({
+						assessments: cardAssessments,
+						students: forStudents,
+					}),
 				};
 			});
 
@@ -635,6 +657,66 @@ export class CourseService {
 		return withPresignedUrl(enriched, "coverImageUrl");
 	};
 
+	/**
+	 * @info - A card names the teacher and the community. Both come from two batched
+	 * lookups per page rather than a join per row or a request per tile, so a page of
+	 * twenty courses costs the same two extra queries as a page of one.
+	 */
+	private attachNames = async <
+		T extends { instructorId?: any; communityId?: any },
+	>(
+		rows: T[],
+	) => {
+		const instructorIds = [
+			...new Set(
+				rows.map((r) => Number(r.instructorId)).filter(Number.isFinite),
+			),
+		];
+		const communityIds = [
+			...new Set(
+				rows.map((r) => Number(r.communityId)).filter(Number.isFinite),
+			),
+		];
+
+		const [people, places] = await Promise.all([
+			instructorIds.length
+				? getDb()
+						.select({
+							id: users.id,
+							firstName: users.firstName,
+							lastName: users.lastName,
+						})
+						.from(users)
+						.where(inArray(users.id, instructorIds))
+				: Promise.resolve([] as any[]),
+			communityIds.length
+				? getDb()
+						.select({ id: communities.id, name: communities.name })
+						.from(communities)
+						.where(inArray(communities.id, communityIds))
+				: Promise.resolve([] as any[]),
+		]);
+
+		const nameById = new Map(
+			people.map((p: any) => [
+				Number(p.id),
+				`${p.firstName ?? ""} ${p.lastName ?? ""}`.trim(),
+			]),
+		);
+		const communityById = new Map(
+			places.map((c: any) => [Number(c.id), c.name ?? null]),
+		);
+
+		return rows.map((row) => ({
+			...row,
+			instructorName: nameById.get(Number(row.instructorId)) || null,
+			communityName:
+				row.communityId == null
+					? null
+					: (communityById.get(Number(row.communityId)) ?? null),
+		}));
+	};
+
 	listCourses = async (params?: {
 		page?: number;
 		limit?: number;
@@ -677,9 +759,11 @@ export class CourseService {
 			where: and(...conditions),
 		});
 
+		const named = await this.attachNames(result.data);
+
 		return {
 			...result,
-			data: result.data.map((c) => withPresignedUrl(c, "coverImageUrl")),
+			data: named.map((c) => withPresignedUrl(c, "coverImageUrl")),
 		};
 	};
 
@@ -756,7 +840,8 @@ export class CourseService {
 				.orderBy(desc(courses.updatedAt));
 		}
 
-		return rows.map((c: any) => withPresignedUrl(c, "coverImageUrl"));
+		const named = await this.attachNames(rows);
+		return named.map((c: any) => withPresignedUrl(c, "coverImageUrl"));
 	};
 
 	updateCourse = async (
@@ -1074,9 +1159,27 @@ export class CourseService {
 		const mod = await this.modulesRepo.findById(id);
 		if (!mod) throwNotFoundError(ModuleMessages.NOT_FOUND);
 		await this.assertOwnedModuleCourse(mod as any, authData);
+
+		/* @info - The cascade takes every lesson, and each lesson takes its attempts,
+		 * sessions, submissions and progress. Read which lesson holds the work so the
+		 * refusal can name it; the sessions go with the module, so discard them first. */
+		const moduleLessons = await this.lessonWork.moduleLessonRows(id);
+		for (const lesson of moduleLessons) {
+			const summary = studentWorkSummary(await lessonStudentWork([lesson.id]));
+			if (summary) {
+				throwConflictError(
+					LessonMessages.LESSON_HAS_STUDENT_WORK(lesson.title, summary),
+				);
+			}
+		}
+		for (const lesson of moduleLessons) {
+			if (lesson.sessionId) {
+				await this.liveSessions.discardSession(lesson.sessionId);
+			}
+		}
 		const deleted = await this.modulesRepo.softDelete(id);
 		if (!deleted) throwNotFoundError(ModuleMessages.NOT_FOUND);
-		this.log.info(`Module ${id} soft-deleted`);
+		this.log.info(`Module ${id} deleted`);
 	};
 
 	/* Lessons */
@@ -1111,9 +1214,18 @@ export class CourseService {
 		await this.assertOwnedModuleCourse(mod as any, authData);
 		this.assertDriveLink(data.type, data.driveUrl);
 		const { lessonData, meeting } = splitLessonMeeting(data);
+		/* @info - Lesson text is also assignment instructions, and both render as HTML. The
+		 * controller passes the raw body, so the schema transform never runs. */
+		if (typeof lessonData.description === "string") {
+			lessonData.description = sanitizeRichText(lessonData.description);
+		}
 		const lesson = await this.lessonsRepo.create({
 			...lessonData,
 			moduleId,
+			/* @info - Last by default: the column default of 0 made every new lesson tie
+			 * with the first one and render second. */
+			sortOrder:
+				lessonData.sortOrder ?? (await this.nextLessonSortOrder(moduleId)),
 		} as any);
 		/* @info - The meeting lives on the lesson's live session, not on the lesson */
 		const session = await this.liveSessions.syncLessonMeeting(
@@ -1128,6 +1240,19 @@ export class CourseService {
 			await enqueueLessonForIndexing(lesson.id);
 		}
 		return { ...lesson, ...toLiveSessionFields(session) };
+	};
+
+	/** Highest `sort_order` in the module plus one; 0 for a module with no lessons. */
+	private nextLessonSortOrder = async (moduleId: number) => {
+		const siblings = await this.lessonsRepo.findMany(
+			eq(lessons.moduleId, moduleId),
+		);
+		return (
+			siblings.reduce(
+				(next, lesson) => Math.max(next, Number(lesson.sortOrder)),
+				-1,
+			) + 1
+		);
 	};
 
 	listLessons = async (moduleId: number, authData?: IAuthData) => {
@@ -1206,6 +1331,20 @@ export class CourseService {
 		const { lessonData, meeting } = splitLessonMeeting(
 			this.pickEditable(data, CourseService.LESSON_EDITABLE) as any,
 		);
+		if (typeof lessonData.description === "string") {
+			lessonData.description = sanitizeRichText(lessonData.description);
+		}
+		/* @info - One direction only. Turning a practice lesson into a one-attempt
+		 * assessment after students have answered would grade their practice run as
+		 * the single attempt, so it is refused. The way back is always allowed: it
+		 * can only give students more tries. */
+		const nextType = (lessonData as { type?: string | null }).type;
+		if (nextType === "assessment" && existing!.type === "quiz") {
+			const work = await lessonStudentWork([id]);
+			if (work.attempts > 0 || work.sessions > 0) {
+				throwConflictError(LessonMessages.TYPE_LOCKED_AFTER_ATTEMPTS);
+			}
+		}
 		/* @info - validate the merged state so clearing a link is impossible without changing type */
 		this.assertDriveLink(
 			lessonData.type ?? existing!.type,
@@ -1248,10 +1387,14 @@ export class CourseService {
 		 * this the session row would keep rendering in the calendar and stay
 		 * reachable at /live/s/<id> with its lesson gone. */
 		const sessionId = ((lesson as any).liveSessionId as number | null) ?? null;
+		const summary = studentWorkSummary(
+			await this.lessonWork.lessonStudentWork([id]),
+		);
+		if (summary) throwConflictError(LessonMessages.HAS_STUDENT_WORK(summary));
 		const deleted = await this.lessonsRepo.softDelete(id);
 		if (!deleted) throwNotFoundError(LessonMessages.NOT_FOUND);
 		if (sessionId) await this.liveSessions.discardSession(sessionId);
-		this.log.info(`Lesson ${id} soft-deleted`);
+		this.log.info(`Lesson ${id} deleted`);
 	};
 
 	/* Live Class Meeting Generation */

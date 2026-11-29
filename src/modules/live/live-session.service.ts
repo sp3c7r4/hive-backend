@@ -1,7 +1,12 @@
 import { and, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { config } from "@/config";
 import { getDb } from "@/db/postgres.db";
-import { LessonMeetingType, NotificationType } from "@/enums";
+import {
+	EmailJobNames,
+	EmailTemplates,
+	LessonMeetingType,
+	NotificationType,
+} from "@/enums";
 import {
 	throwBadRequestError,
 	throwForbiddenError,
@@ -15,6 +20,9 @@ import {
 import { courses, lessons, modules } from "@/modules/courses/course.model";
 import { enrollments } from "@/modules/enrollments/enrollment.model";
 import { NotificationService } from "@/modules/notifications";
+import { users } from "@/modules/user/user.model";
+import { EncryptionService } from "@/services/encryption.service";
+import { EmailQueueService } from "@/services/queues/email.queue.service";
 import { serviceLogger } from "@/utils";
 import {
 	type LiveSessionRecording,
@@ -25,6 +33,7 @@ import {
 	liveSessions,
 	type NewLiveSession,
 } from "./live-session.model";
+import { signInviteToken } from "./live-ticket";
 
 const SESSION_NOT_FOUND = "Session not found.";
 const SESSION_ENDED = "This session has ended.";
@@ -46,6 +55,14 @@ const ONLY_MODERATORS =
 const NOT_LIVE = "This session has not started yet.";
 const NEEDS_LINK = "An external session needs a meeting link.";
 const NO_LINK_ON_HIVE_ROOM = "A Hive room session has no meeting link.";
+const BAD_LINK = "The meeting link must start with http:// or https://.";
+const STARTS_IN_PAST = "A session cannot start in the past.";
+/** @info - Slack for clock drift and a host who schedules "now". */
+const PAST_GRACE_MS = 10 * 60 * 1000;
+/* @info - The guest door's window (spec 2026-11-29-live-guest-join, D17). The single
+ * refusal message the public door answers with lives with the door itself, so it can
+ * never be reused somewhere that leaks the difference. */
+const JOIN_WINDOW_MINUTES = 15;
 const LESSON_OWNED_FIELDS =
 	"This session belongs to a lesson - edit its title or description from the course.";
 const BAD_SCOPE = "scope must be upcoming or past.";
@@ -97,6 +114,7 @@ export interface CreateLiveSessionInput {
 	startsAt?: string | Date | null;
 	durationMinutes?: number;
 	meetingUrl?: string | null;
+	requiresApproval?: boolean;
 }
 
 /** @info - Editable fields of an existing session. `kind` is accepted only so a
@@ -108,9 +126,25 @@ export interface UpdateLiveSessionInput {
 	startsAt?: string | Date | null;
 	durationMinutes?: number;
 	meetingUrl?: string | null;
+	requiresApproval?: boolean;
 }
 
 export type CommunitySessionScope = "upcoming" | "past";
+
+/** @info - Where the public join page lives. One constant, so the link the host copies
+ *  and the page the guest lands on cannot drift. */
+export const JOIN_PATH = "join";
+
+/** @info - What the host shares (D4). The passcode is deliberately in clear: only a
+ *  moderator can read this, and it exists to be re-shared. */
+export interface JoinDetails {
+	roomCode: string;
+	passcode: string;
+	joinUrl: string;
+	inviteUrl: string;
+	requiresApproval: boolean;
+	passcodeVersion: number;
+}
 
 /** @info - The session payload the API returns (room page, community live list). */
 export interface LiveSessionView {
@@ -130,9 +164,14 @@ export interface LiveSessionView {
 	canModerate: boolean;
 	canJoin: boolean;
 	lesson: { id: number; title: string } | null;
+	/** @info - The guest door, host-facing only: whether strangers wait in a lobby. */
+	requiresApproval: boolean;
 	/** @info - What this session's recording is, as a state (5b): `null` when there is nothing
 	 *  to watch, and never a URL - the playback URL is minted per request. */
 	recording: LiveSessionRecording | null;
+	/** @info - The host's display name, on community lists only (additive: older clients ignore
+	 *  it). Members were told "Hosted by a community admin" and never who. */
+	hostName?: string | null;
 }
 
 const isFinished = (status: LiveSession["status"]): boolean =>
@@ -298,6 +337,138 @@ export class LiveSessionService {
 		return access;
 	};
 
+	/* ── The guest door (spec 2026-11-29-live-guest-join) ─────────────── */
+
+	/** @info - 6 characters from an alphabet without look-alikes, so a passcode read
+	 *  aloud on a call cannot be mistyped. */
+	private newPasscode = (): string => {
+		const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+		let out = "";
+		for (let i = 0; i < 6; i += 1) {
+			out += alphabet[Math.floor(Math.random() * alphabet.length)];
+		}
+		return out;
+	};
+
+	/** @info - 8 digits: long enough that guessing needs 10^8 attempts against a
+	 *  rate-limited door, short enough to read out. */
+	private newRoomCode = (): string =>
+		String(Math.floor(10_000_000 + Math.random() * 90_000_000));
+
+	/**
+	 * @info - Secrets are created lazily on the first host read, not at create time:
+	 * every session that existed before migration 0044 gains them the moment a host
+	 * opens the join details, and no backfill script is needed. The unique index on
+	 * `room_code` is the only real check - the retry loop is there because two
+	 * schedulers drawing the same code is a 1-in-10^8 event that must not 500.
+	 */
+	private ensureJoinSecrets = async (
+		session: LiveSession,
+	): Promise<LiveSession> => {
+		if (session.roomCode && session.passcodeEncrypted) return session;
+		const db = getDb();
+		const encryption = EncryptionService.getInstance();
+		for (let attempt = 0; attempt < 5; attempt += 1) {
+			const patch: Partial<NewLiveSession> = {};
+			if (!session.roomCode) patch.roomCode = this.newRoomCode();
+			if (!session.passcodeEncrypted) {
+				patch.passcodeEncrypted = encryption.encrypt(this.newPasscode());
+			}
+			try {
+				const [updated] = await db
+					.update(liveSessions)
+					.set(patch)
+					.where(eq(liveSessions.id, session.id))
+					.returning();
+				if (updated) return updated;
+			} catch (error) {
+				/* @info - 23505 is the room_code unique index. Any other failure is a real
+				 * one and must not be swallowed by the retry. */
+				const code = (error as { cause?: { code?: string } })?.cause?.code;
+				if (code !== "23505") throw error;
+			}
+		}
+		/* @info - Unreachable in practice. Returned, not just called, because a call to a
+		 * never-returning helper does not end the function for the type checker. */
+		return throwBadRequestError("Could not create a room code. Try again.");
+	};
+
+	/**
+	 * @info - GET /live/sessions/:id/join-details. Host or moderator only. The passcode
+	 * leaves the server in clear on purpose (D4: the host has to be able to re-share
+	 * it), and only to someone who may already moderate the room.
+	 */
+	joinDetails = async (
+		authData: IAuthData,
+		sessionId: number,
+	): Promise<JoinDetails> => {
+		const session = await this.ensureJoinSecrets(
+			await this.loadById(sessionId),
+		);
+		await this.assertCanModerate(session, authData);
+		const passcode = session.passcodeEncrypted
+			? EncryptionService.getInstance().decrypt(session.passcodeEncrypted)
+			: "";
+		const joinUrl = `${config.siteUrl}/${JOIN_PATH}`;
+		return {
+			roomCode: session.roomCode ?? "",
+			passcode,
+			joinUrl,
+			/* @info - The token rides in the fragment, so it never reaches a server log or
+			 * a referrer; the page reads it in the browser. */
+			inviteUrl: `${joinUrl}#invite=${signInviteToken(session.id, session.passcodeVersion)}`,
+			requiresApproval: session.requiresApproval,
+			passcodeVersion: session.passcodeVersion,
+		};
+	};
+
+	/**
+	 * @info - POST /live/sessions/:id/passcode/rotate. One statement changes the cipher
+	 * and the version together, so an invite token signed a second earlier can never be
+	 * valid against the new passcode: the version is what closes every older link at
+	 * once, without storing the links.
+	 */
+	rotatePasscode = async (
+		authData: IAuthData,
+		sessionId: number,
+	): Promise<JoinDetails> => {
+		const current = await this.ensureJoinSecrets(
+			await this.loadById(sessionId),
+		);
+		await this.assertCanModerate(current, authData);
+		const db = getDb();
+		const [updated] = await db
+			.update(liveSessions)
+			.set({
+				passcodeEncrypted: EncryptionService.getInstance().encrypt(
+					this.newPasscode(),
+				),
+				passcodeVersion: current.passcodeVersion + 1,
+			})
+			.where(eq(liveSessions.id, current.id))
+			.returning();
+		if (!updated) return throwNotFoundError(SESSION_NOT_FOUND);
+		return this.joinDetails(authData, updated.id);
+	};
+
+	/**
+	 * @info - The door window (D17): opens 15 minutes before the start and closes when
+	 * the session ends or is cancelled. A session with no start time opens only once the
+	 * host has gone live, because otherwise there is nothing to count back from.
+	 */
+	doorWindow = (
+		session: LiveSession,
+	): { open: boolean; opensAt: Date | null } => {
+		if (isFinished(session.status)) return { open: false, opensAt: null };
+		if (!session.startsAt) {
+			return { open: session.status === "live", opensAt: null };
+		}
+		const opensAt = new Date(
+			session.startsAt.getTime() - JOIN_WINDOW_MINUTES * 60_000,
+		);
+		return { open: Date.now() >= opensAt.getTime(), opensAt };
+	};
+
 	/* ── Gates used by the live endpoints ────────────────────────────── */
 
 	/** @info - GET /live/sessions/:id - access gate only; a finished session still renders. */
@@ -361,6 +532,18 @@ export class LiveSessionService {
 		if (!access.canModerate) throwForbiddenError(ONLY_MODERATORS);
 		if (session.kind !== "native") throwBadRequestError(NO_HIVE_ROOM);
 		if (session.status !== "live") throwBadRequestError(NOT_LIVE);
+		return { session, access };
+	};
+
+	/**
+	 * @info - The lobby's gate (guest door). A moderator, and nothing else: the door
+	 * opens 15 minutes before a scheduled start (D17), which is before anyone is in the
+	 * room, so requiring `live` here would hide the queue exactly when it matters.
+	 */
+	loadForLobby = async (authData: IAuthData, sessionId: number) => {
+		const session = await this.loadById(sessionId);
+		const access = await this.resolveAccess(session, authData);
+		if (!access.canModerate) throwForbiddenError(ONLY_MODERATORS);
 		return { session, access };
 	};
 
@@ -616,6 +799,167 @@ export class LiveSessionService {
 
 	/** @info - Shared session payload. `communitySlug` is what lets the room send
 	 *  participants back to their community instead of the courses dashboard. */
+	/**
+	 * @info - POST /live/sessions/:id/invites (T6).
+	 *
+	 * Two audiences, two emails, on purpose (D19): a Hive user is already logged in and
+	 * needs a dashboard link and nothing else - handing them a passcode would put a shared
+	 * secret in an inbox for no reason. An external address has no account, so it gets
+	 * everything the door asks for: the guest link, the code and the passcode.
+	 *
+	 * Every message carries the same `.ics`, built here as text, so one class does not
+	 * become two calendar entries.
+	 */
+	sendInvites = async (
+		authData: IAuthData,
+		sessionId: number,
+		input: { userIds?: number[]; emails?: string[] },
+	): Promise<{ queued: number }> => {
+		const session = await this.loadById(sessionId);
+		await this.assertCanModerate(session, authData);
+		const withSecrets = await this.ensureJoinSecrets(session);
+		const passcode = withSecrets.passcodeEncrypted
+			? EncryptionService.getInstance().decrypt(withSecrets.passcodeEncrypted)
+			: "";
+
+		const db = getDb();
+		const host = await this.hostName(withSecrets.hostId);
+		const when = withSecrets.startsAt
+			? formatStartsAt(withSecrets.startsAt)
+			: "when the host starts it";
+		const ics = this.calendarFile(withSecrets, host);
+		const joinUrl = `${config.siteUrl}/${JOIN_PATH}`;
+		const inviteUrl = `${joinUrl}#invite=${signInviteToken(
+			withSecrets.id,
+			withSecrets.passcodeVersion,
+		)}`;
+		const dashboardLink = `${config.siteUrl}/dashboard/calendar`;
+
+		const queue = EmailQueueService.getInstance();
+		const notifier = NotificationService.getInstance();
+		let queued = 0;
+
+		/* @info - Hive users: notification plus a dashboard link, never the passcode. */
+		if (input.userIds && input.userIds.length > 0) {
+			const recipients = await db
+				.select({
+					id: users.id,
+					email: users.email,
+					firstName: users.firstName,
+					lastName: users.lastName,
+				})
+				.from(users)
+				.where(inArray(users.id, input.userIds));
+			for (const recipient of recipients) {
+				void notifier.notify(
+					recipient.id,
+					NotificationType.COMMUNITY,
+					`Live class: ${withSecrets.title}`,
+					`${withSecrets.title} starts ${when}. Open your calendar to join.`,
+					{ sessionId: withSecrets.id, communityId: withSecrets.communityId },
+				);
+				await queue.add(EmailJobNames.LIVE_SESSION_INVITE, {
+					message: {
+						to: recipient.email,
+						subject: `Live class: ${withSecrets.title}`,
+						attachments: [ics],
+					},
+					template: EmailTemplates.LIVE_SESSION_INVITE as never,
+					locals: {
+						title: withSecrets.title,
+						hostName: host,
+						startsAt: when,
+						link: dashboardLink,
+						linkLabel: "Open my calendar",
+						guest: false,
+					},
+					identifier: `live-invite-${withSecrets.id}`,
+					idempotencyKey: `live-invite-${withSecrets.id}-${recipient.id}`,
+				});
+				queued += 1;
+			}
+		}
+
+		/* @info - External addresses: the door, in full. */
+		for (const email of input.emails ?? []) {
+			await queue.add(EmailJobNames.LIVE_SESSION_INVITE, {
+				message: {
+					to: email,
+					subject: `You're invited: ${withSecrets.title}`,
+					attachments: [ics],
+				},
+				template: EmailTemplates.LIVE_SESSION_INVITE as never,
+				locals: {
+					title: withSecrets.title,
+					hostName: host,
+					startsAt: when,
+					roomCode: withSecrets.roomCode,
+					passcode,
+					link: inviteUrl,
+					linkLabel: "Join the class",
+					guest: true,
+				},
+				identifier: `live-invite-${withSecrets.id}`,
+				idempotencyKey: `live-invite-${withSecrets.id}-${email.toLowerCase()}`,
+			});
+			queued += 1;
+		}
+
+		return { queued };
+	};
+
+	/** @info - RFC 5545 in the simplest correct form: UTC stamps, one event, escaped
+	 *  text. No library: a calendar file for one event is a handful of fields. */
+	private calendarFile = (
+		session: LiveSession,
+		host: string | null,
+	): { filename: string; content: string; contentType: string } => {
+		const start = session.startsAt ?? new Date();
+		const end = new Date(start.getTime() + session.durationMinutes * 60_000);
+		const stamp = (date: Date) =>
+			`${date.toISOString().replace(/[-:]/g, "").split(".")[0]}Z`;
+		/* @info - RFC 5545 wants commas, semicolons and newlines escaped. They are
+		 * replaced with spaces instead: a title is display text in a calendar entry, and
+		 * a lost comma reads better than a broken property. */
+		const asText = (value: string) =>
+			value
+				.replace(/[,;]/g, " ")
+				.replaceAll(String.fromCharCode(10), " ")
+				.replaceAll(String.fromCharCode(13), " ");
+		const content = [
+			"BEGIN:VCALENDAR",
+			"VERSION:2.0",
+			"PRODID:-//Hive//Live class//EN",
+			"BEGIN:VEVENT",
+			`UID:live-${session.id}@hive`,
+			`DTSTAMP:${stamp(new Date())}`,
+			`DTSTART:${stamp(start)}`,
+			`DTEND:${stamp(end)}`,
+			`SUMMARY:${asText(session.title)}`,
+			`DESCRIPTION:${asText(`Hive live class${host ? ` with ${host}` : ""}`)}`,
+			`LOCATION:${asText(`${config.siteUrl}/${JOIN_PATH}`)}`,
+			"END:VEVENT",
+			"END:VCALENDAR",
+		].join(String.fromCharCode(13, 10));
+		return {
+			filename: `hive-live-${session.id}.ics`,
+			content,
+			contentType: "text/calendar; charset=utf-8",
+		};
+	};
+
+	/** @info - Display name of the host, for the invite copy and the lobby. */
+	private hostName = async (hostId: number): Promise<string | null> => {
+		const db = getDb();
+		const [row] = await db
+			.select({ first: users.firstName, last: users.lastName })
+			.from(users)
+			.where(eq(users.id, hostId))
+			.limit(1);
+		if (!row) return null;
+		return [row.first, row.last].filter(Boolean).join(" ").trim() || null;
+	};
+
 	private toSessionView = (
 		session: LiveSession,
 		access: LiveSessionAccess,
@@ -639,6 +983,7 @@ export class LiveSessionService {
 		canJoin: access.canJoin && (!isFinished(session.status) || access.isHost),
 		lesson,
 		recording: recordingSummaryFor(session, access),
+		requiresApproval: session.requiresApproval,
 	});
 
 	/**
@@ -656,6 +1001,10 @@ export class LiveSessionService {
 			meetingUrl === undefined ? stored : (meetingUrl ?? "").trim() || null;
 		if (kind === "external" && !url) throwBadRequestError(NEEDS_LINK);
 		if (kind === "native" && url) throwBadRequestError(NO_LINK_ON_HIVE_ROOM);
+		/* @info - Students click this link. `javascript:` or `ftp:` must never be stored. */
+		if (url && !/^https?:\/\/[^\s]+$/i.test(url)) {
+			throwBadRequestError(BAD_LINK);
+		}
 		return url;
 	};
 
@@ -700,6 +1049,11 @@ export class LiveSessionService {
 		const title = (input.title ?? "").trim();
 		if (!title) throwBadRequestError("A live class needs a title.");
 
+		const startsAt = this.normalizeStartsAt(input.startsAt);
+		if (startsAt && startsAt.getTime() < Date.now() - PAST_GRACE_MS) {
+			throwBadRequestError(STARTS_IN_PAST);
+		}
+
 		const db = getDb();
 		const [created] = await db
 			.insert(liveSessions)
@@ -711,7 +1065,10 @@ export class LiveSessionService {
 				title,
 				description: input.description ?? null,
 				meetingUrl: this.resolveMeetingUrl(input.kind, input.meetingUrl, null),
-				startsAt: this.normalizeStartsAt(input.startsAt),
+				/* @info - The schema accepted this flag but the insert dropped it, so a
+				 * lobby-off session was created with the lobby on. */
+				requiresApproval: input.requiresApproval ?? true,
+				startsAt,
 				durationMinutes: this.normalizeDuration(
 					input.durationMinutes,
 					DEFAULT_DURATION_MINUTES,
@@ -777,6 +1134,9 @@ export class LiveSessionService {
 				input.meetingUrl,
 				session.meetingUrl,
 			);
+		}
+		if (input.requiresApproval !== undefined) {
+			set.requiresApproval = input.requiresApproval;
 		}
 		if (input.startsAt !== undefined) {
 			const startsAt = this.normalizeStartsAt(input.startsAt);
@@ -877,9 +1237,13 @@ export class LiveSessionService {
 		);
 
 		const db = getDb();
-		const statuses: LiveSession["status"][] =
-			scope === "upcoming" ? ["scheduled", "live"] : ["ended", "cancelled"];
-		const rows = await db
+		const statuses: LiveSession["status"][] = [
+			"scheduled",
+			"live",
+			"ended",
+			"cancelled",
+		];
+		const allRows = await db
 			.select()
 			.from(liveSessions)
 			.where(
@@ -900,17 +1264,47 @@ export class LiveSessionService {
 					: desc(liveSessions.startsAt),
 			);
 
+		/* @info - A class that was scheduled but never started is over once its slot has
+		 * passed. Filtering on status alone kept it under "Upcoming" as "Starting now" with a
+		 * Join button for good. */
+		const now = Date.now();
+		const isOver = (row: LiveSession) =>
+			row.status === "ended" ||
+			row.status === "cancelled" ||
+			(row.status === "scheduled" &&
+				row.startsAt !== null &&
+				row.startsAt.getTime() + row.durationMinutes * 60_000 < now);
+		const rows = allRows.filter((row) =>
+			scope === "upcoming" ? !isOver(row) : isOver(row),
+		);
+
 		const lessonsBySession = await this.lessonsForSessions(
 			rows.map((row) => row.id),
 		);
+		const hostIds = [...new Set(rows.map((row) => row.hostId))];
+		const hostRows = hostIds.length
+			? await db
+					.select({ id: users.id, first: users.firstName, last: users.lastName })
+					.from(users)
+					.where(inArray(users.id, hostIds))
+			: [];
+		const hostNames = new Map(
+			hostRows.map((h) => [
+				h.id,
+				[h.first, h.last].filter(Boolean).join(" ").trim() || null,
+			]),
+		);
 		return rows.map((row) => {
 			const isHost = row.hostId === userId;
-			return this.toSessionView(
-				row,
-				{ isHost, canModerate: isHost || isOwnerOrAdmin, canJoin: true },
-				lessonsBySession.get(row.id) ?? null,
-				community.slug,
-			);
+			return {
+				...this.toSessionView(
+					row,
+					{ isHost, canModerate: isHost || isOwnerOrAdmin, canJoin: true },
+					lessonsBySession.get(row.id) ?? null,
+					community.slug,
+				),
+				hostName: hostNames.get(row.hostId) ?? null,
+			};
 		});
 	};
 

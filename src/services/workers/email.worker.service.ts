@@ -12,6 +12,11 @@ interface EmailJobData {
 		cc?: string[];
 		bcc?: string[];
 		replyTo?: string;
+		attachments?: {
+			filename?: string;
+			content?: string;
+			contentType?: string;
+		}[];
 	};
 	template: string;
 	locals: Record<string, any>;
@@ -48,7 +53,11 @@ export class EmailWorkerService extends IdempotentWorkerService<EmailJobData> {
 			});
 			const { message, template, locals } = job.data;
 
-			await this.emailService.send({ message, template, locals });
+			await this.emailService.send({
+				message: message as never,
+				template,
+				locals,
+			});
 
 			logger.info(`Email job ${job.id} processed successfully`);
 		} catch (error: any) {

@@ -5,6 +5,7 @@ import { aiGradingRouter } from "@/modules/ai-grading";
 import { aiTutorRouter } from "@/modules/ai-tutor";
 import { quizRouter, submissionRouter } from "@/modules/assessments";
 import { authRouter } from "@/modules/auth";
+import { adminBlogRouter, blogRouter } from "@/modules/blog";
 import { calendarRouter } from "@/modules/calendar";
 import { certificateRouter } from "@/modules/certificates";
 import { communityRouter, memberRouter } from "@/modules/communities";
@@ -12,8 +13,11 @@ import { courseBuilderRouter } from "@/modules/course-builder";
 import { courseRouter, moduleRouter } from "@/modules/courses";
 import { earningsRouter } from "@/modules/earnings";
 import { enrollmentRouter } from "@/modules/enrollments";
+import { googleDriveRouter } from "@/modules/google-drive";
 import { instructorRouter } from "@/modules/instructor";
-import { liveRouter } from "@/modules/live";
+import { lessonCommunityRouter } from "@/modules/lessons-community";
+import { liveJoinRouter, liveRouter } from "@/modules/live";
+import { mediaJobsRouter } from "@/modules/media-jobs";
 import { messagingRouter } from "@/modules/messaging";
 import { notificationRouter } from "@/modules/notifications";
 import {
@@ -40,6 +44,10 @@ router.route("/courses", aiTutorRouter);
 router.route("/certificates", certificateRouter);
 router.route("/reviews", reviewRouter);
 router.route("/student", studentRouter);
+/* @info - Before /admin: Hono dispatches mounted prefixes in registration order, and the
+ * admin router's own middleware would otherwise answer /admin/blog first. */
+router.route("/admin/blog", adminBlogRouter);
+router.route("/blog", blogRouter);
 router.route("/admin", adminRouter);
 router.route("/communities", communityRouter);
 router.route("/courses", courseRouter);
@@ -50,9 +58,15 @@ router.route("/messages", messagingRouter);
 router.route("/members", memberRouter);
 router.route("/modules", moduleRouter);
 router.route("/quiz", quizRouter);
+router.route("/", lessonCommunityRouter);
 router.route("/submissions", submissionRouter);
 router.route("/test", testRouter);
+/* @info - The public guest door before the JWT-protected router: `/live/*` puts
+ * `jwt.validateToken` on every path, and these two must answer without an account. */
+router.route("/live/join", liveJoinRouter);
 router.route("/live", liveRouter);
+router.route("/google-drive", googleDriveRouter);
+router.route("/", mediaJobsRouter);
 router.route("/calendar", calendarRouter);
 router.route("/payment", paymentRouter);
 router.route("/notifications", notificationRouter);

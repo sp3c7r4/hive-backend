@@ -1,0 +1,39 @@
+# @info - The media worker: it copies a Google Drive video into Hive storage.
+#
+# There is no LibreOffice here any more. Decks stopped being converted to PDF in
+# 2026-11-28 (instructors upload a PDF instead), so this image is plain Node on
+# musl, which is what sharp's prebuilt binary expects.
+#
+# Only the media entry point starts here. The certificate worker (Chromium) and
+# every other queue keep running as PM2 processes, untouched.
+
+# @info - The bundler runs on glibc on purpose: build.ts vendors the embedding
+# model through onnxruntime-node, which ships no musl binary. The bundle is plain
+# JS, so building on Debian and running on Alpine is safe.
+FROM node:24-bookworm-slim AS bundle
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --ignore-scripts
+COPY . .
+RUN npm run build
+
+# @info - Runtime dependencies install against musl, so sharp resolves its musl
+# binary and nothing has to be rebuilt inside the final image.
+FROM node:24-alpine
+
+WORKDIR /app
+ENV NODE_ENV=production \
+    MEDIA_WORKER=container \
+    MEDIA_CONCURRENCY=1
+
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts
+
+COPY --from=bundle /app/dist ./dist
+COPY package.json ./
+
+# @info - The embedding model is only used by the API's search, never by a media
+# job, so it is not shipped inside this image.
+RUN rm -rf ./dist/models
+
+CMD ["node", "./dist/init.media-worker.js"]

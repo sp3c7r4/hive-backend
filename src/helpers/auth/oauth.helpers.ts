@@ -4,12 +4,16 @@ export function oauthResponsePage({
 	status = "success",
 	autoClose = true,
 	payload = null,
+	autoCloseMs = 2000,
 }: {
 	title: string;
 	status: "success" | "error" | "warning";
 	message?: string;
 	autoClose?: boolean;
 	payload: any;
+	/** @info - How long the page stays up before it closes itself. A consent
+	 * popup gives the reader a moment longer than a login one. */
+	autoCloseMs?: number;
 }) {
 	const colors = {
 		success: {
@@ -91,7 +95,7 @@ export function oauthResponsePage({
   <script>
   (function() {
     ${payload ? `if (window.opener) { window.opener.postMessage(${JSON.stringify(payload)}, '*'); }` : ""}
-    ${autoClose ? `setTimeout(() => { window.close(); setTimeout(() => { document.querySelector('.note').textContent = 'You can close this window now.'; }, 500); }, 2000);` : ""}
+    ${autoClose ? `setTimeout(() => { window.close(); setTimeout(() => { document.querySelector('.note').textContent = 'You can close this window now.'; }, 500); }, ${autoCloseMs});` : ""}
   })();
   </script>
 </body>

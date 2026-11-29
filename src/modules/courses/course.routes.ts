@@ -23,7 +23,12 @@ const zod = ZodEngine.getInstance();
 const upload = FileUploadMiddleware.getInstance();
 const controller = CourseController.getInstance();
 
-/** @info - All course routes require auth */
+/** @info - Public route: the landing page and Explore list published, public
+ *          courses before anyone has signed in. Registered before the auth
+ *          middleware below, which only applies to routes declared after it. */
+courseRouter.get("/", controller.list);
+
+/** @info - All other course routes require auth */
 courseRouter.use("*", jwt.validateToken);
 
 /** @info - Course CRUD */
@@ -41,7 +46,6 @@ courseRouter.post(
 	}),
 	controller.create,
 );
-courseRouter.get("/", controller.list);
 courseRouter.get("/mine", controller.mine);
 courseRouter.get("/:idOrSlug", controller.get);
 courseRouter.patch(

@@ -2,11 +2,13 @@ import type { Context } from "hono";
 import { StatusCodes } from "http-status-codes";
 import { sendSuccessResponse } from "@/helpers";
 import { formDataToObject } from "@/helpers/middleware";
+import { CommunityExportService } from "./community-export.service";
 import { CommunityService } from "./community.service";
 
 export class CommunityController {
 	private static instance: CommunityController;
 	private service: CommunityService;
+	private exportService: CommunityExportService;
 
 	static getInstance(): CommunityController {
 		if (!this.instance) this.instance = new CommunityController();
@@ -15,7 +17,24 @@ export class CommunityController {
 
 	private constructor() {
 		this.service = CommunityService.getInstance();
+		this.exportService = CommunityExportService.getInstance();
 	}
+
+	/**
+	 * @info - The file is answered with `c.body` rather than the JSON envelope:
+	 * the browser saves it, so the envelope would end up inside the CSV.
+	 */
+	export = async (c: Context) => {
+		const slug = c.req.param("slug") as string;
+		const type = c.req.query("type");
+
+		const { filename, csv } = await this.exportService.export(slug, type);
+
+		return c.body(csv, StatusCodes.OK, {
+			"Content-Type": "text/csv; charset=utf-8",
+			"Content-Disposition": `attachment; filename="${filename}"`,
+		});
+	};
 
 	create = async (c: Context) => {
 		const authData = c.get("authData");

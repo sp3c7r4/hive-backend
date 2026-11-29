@@ -1,6 +1,6 @@
+import { and, eq } from "drizzle-orm";
 import { RelationalRepository } from "@/bases";
-import { courses, modules, lessons } from "./course.model";
-import { eq, and } from "drizzle-orm";
+import { courses, lessons, modules } from "./course.model";
 
 export class CourseRepository extends RelationalRepository<typeof courses> {
 	private static instance: CourseRepository;

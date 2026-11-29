@@ -1,8 +1,22 @@
-import { and, desc, eq, gte, isNull, lte, ne } from "drizzle-orm";
+import {
+	and,
+	desc,
+	eq,
+	gte,
+	inArray,
+	isNotNull,
+	isNull,
+	lte,
+	ne,
+	or,
+	sql,
+} from "drizzle-orm";
 import { getDb } from "@/db/postgres.db";
 import { throwBadRequestError } from "@/helpers/errors/throw-errors";
 import type { IAuthData } from "@/interfaces/auth/auth.interface";
+import { communityMembers } from "@/modules/communities/community.model";
 import { courses, lessons, modules } from "@/modules/courses/course.model";
+import { enrollments } from "@/modules/enrollments/enrollment.model";
 import { liveSessions } from "@/modules/live/live-session.model";
 
 /* @info - CalendarEvent shape the frontend consumes as-is. Sessions are the single
@@ -56,15 +70,51 @@ export class CalendarService {
 		return this.instance;
 	}
 
-	/** @info - GET /calendar/events?month=YYYY-MM
-	 * Instructor-only: every live session (native + external) they host within the
-	 * month, shaped for the calendar UI. */
+	/**
+	 * @info - GET /calendar/events?month=YYYY-MM
+	 * Everyone's month: a session is visible to whoever hosts it, to an active
+	 * member of the session's community, or to a student enrolled in its course.
+	 * The predicate runs in SQL, so a session the caller cannot reach is never read.
+	 */
 	listEvents = async (authData: IAuthData, month: string) => {
 		if (!MONTH_RE.test(month)) {
 			throwBadRequestError("month must be YYYY-MM.");
 		}
 		const { start, end } = monthWindow(month);
 		const db = getDb();
+		const userId = Number(authData.id);
+
+		const memberships = await db
+			.select({ communityId: communityMembers.communityId })
+			.from(communityMembers)
+			.where(
+				and(
+					eq(communityMembers.userId, userId),
+					eq(communityMembers.status, "active" as any),
+				),
+			);
+		const enrollmentsOf = await db
+			.select({ courseId: enrollments.courseId })
+			.from(enrollments)
+			.where(eq(enrollments.userId, userId));
+
+		const communityIds = memberships.map((row) => Number(row.communityId));
+		const courseIds = enrollmentsOf.map((row) => Number(row.courseId));
+
+		/* @info - `inArray` with an empty list is a SQL syntax error, so an empty
+		 * branch is dropped rather than passed through. */
+		const reachable = or(
+			eq(liveSessions.hostId, userId),
+			communityIds.length > 0
+				? inArray(liveSessions.communityId, communityIds)
+				: undefined,
+			courseIds.length > 0
+				? and(
+						isNotNull(liveSessions.courseId),
+						inArray(liveSessions.courseId, courseIds),
+					)
+				: undefined,
+		);
 
 		const rows = await db
 			.select({
@@ -88,7 +138,7 @@ export class CalendarService {
 			.leftJoin(modules, eq(modules.id, lessons.moduleId))
 			.where(
 				and(
-					eq(liveSessions.hostId, Number(authData.id)),
+					reachable ?? sql`false`,
 					isNull(liveSessions.deletedAt),
 					ne(liveSessions.status, "ended"),
 					ne(liveSessions.status, "cancelled"),

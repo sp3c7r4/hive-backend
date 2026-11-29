@@ -35,3 +35,16 @@ export enum RecordingStatus {
 	FAILED = "failed",
 	DELETED = "deleted",
 }
+
+/**
+ * @info - A guest is a person with no Hive account who reached the room through the
+ * public join page. `waiting` is the lobby, `admitted` is the host's yes, `denied` is
+ * the host's no (and is also set when a host removes an admitted guest), and `left` is
+ * a guest who gave up on their own.
+ */
+export enum LiveGuestStatus {
+	WAITING = "waiting",
+	ADMITTED = "admitted",
+	DENIED = "denied",
+	LEFT = "left",
+}

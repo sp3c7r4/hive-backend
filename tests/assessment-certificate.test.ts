@@ -1,5 +1,5 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Hono } from "hono";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { connectPostgresDB, getDb } from "@/db/postgres.db";
 import { CacheService } from "@/services/cache.service";
 import { JwtService } from "@/services/jwt.service";
@@ -14,14 +14,15 @@ import { CertificateQueueService } from "@/services/queues/certificate.queue.ser
  * attempt. The gate therefore counts an assessment only once its session is
  * `submitted` or `expired` (D25), which is also exactly when D9 grades it.
  *
- * The four cases below are the whole contract:
- *   open + perfect answers        -> invisible: not scored, not a reason to refuse
+ * The cases below are the whole contract:
+ *   never started                 -> required, state "not_attempted", refused
+ *   open + perfect answers        -> same, and the autosaved answers are not scored
  *   submitted + perfect answers   -> counts, and the certificate is awarded
  *   expired + perfect answers     -> counts, graded on the autosaved answers (no job)
- *   submitted + wrong answers     -> counts, and now it DOES refuse
+ *   submitted + wrong answers     -> counts, and it refuses on the score
  *
- * The last one matters as much as the first: a gate that ignores everything would
- * pass the first three while being useless.
+ * The first two used to be invisible to the gate, which let a certificate be
+ * earned without sitting the assessment at all.
  *
  * Requires local Postgres + Redis, like every DB-backed test here.
  */
@@ -35,7 +36,9 @@ const ALL_EMAILS = `'${EMAIL}', '${INSTRUCTOR_EMAIL}'`;
 /* @info - The certificate job is queued, not run: the assertion is that the gate
  * decided the student was eligible, not what a worker did afterwards. */
 const queue = CertificateQueueService.getInstance();
-const addSpy = vi.spyOn(queue, "add").mockResolvedValue({ id: "test-job" } as any);
+const addSpy = vi
+	.spyOn(queue, "add")
+	.mockResolvedValue({ id: "test-job" } as any);
 
 let db: ReturnType<typeof getDb>;
 let app: Hono;
@@ -73,9 +76,12 @@ const cleanup = async () => {
 };
 
 const eligibility = async () => {
-	const res = await app.request(`/api/v1/enrollments/${enrollmentId}/progress`, {
-		headers: { Authorization: `Bearer ${token}` },
-	});
+	const res = await app.request(
+		`/api/v1/enrollments/${enrollmentId}/progress`,
+		{
+			headers: { Authorization: `Bearer ${token}` },
+		},
+	);
 	expect(res.status).toBe(200);
 	return ((await res.json()) as any).data.eligibility;
 };
@@ -138,7 +144,9 @@ beforeAll(async () => {
 		[userId, "student"],
 		[instructorId, "instructor"],
 	] as const) {
-		await sql(`INSERT INTO user_roles (user_id, role) VALUES (${id}, '${role}')`);
+		await sql(
+			`INSERT INTO user_roles (user_id, role) VALUES (${id}, '${role}')`,
+		);
 	}
 
 	const existing = await one(`SELECT id FROM communities ORDER BY id LIMIT 1`);
@@ -198,10 +206,34 @@ afterAll(async () => {
 });
 
 describe("AC20 — an assessment and the certificate gate", () => {
-	it("ignores an open attempt: perfect answers, mid-run, are not scored and not a refusal", async () => {
+	it("refuses the certificate when the assessment was never started", async () => {
+		await sql(
+			`DELETE FROM assessment_sessions WHERE user_id = ${userId} AND lesson_id = ${assessmentLessonId}`,
+		);
 		await sql(
 			`DELETE FROM quiz_attempts WHERE user_id = ${userId} AND lesson_id = ${assessmentLessonId}`,
 		);
+
+		const result = await eligibility();
+
+		expect(result.completionPercent).toBe(100);
+		expect(result.quizScorePercent).toBeNull();
+		expect(result.eligible).toBe(false);
+		expect(result.reason).toContain("has not been attempted");
+		expect(
+			result.requirements.find((r: any) => r.kind === "quiz"),
+		).toMatchObject({
+			met: false,
+			state: "not_attempted",
+			actual: null,
+			required: 70,
+		});
+		/* @info - And reading eligibility never mints anything: only marking a
+		 * lesson complete queues a certificate. */
+		expect(addSpy).not.toHaveBeenCalled();
+	});
+
+	it("does not score an open attempt: perfect answers, mid-run, still count as not attempted", async () => {
 		await openSession(5);
 		await answerAll(true);
 
@@ -209,11 +241,10 @@ describe("AC20 — an assessment and the certificate gate", () => {
 
 		expect(result.completionPercent).toBe(100);
 		expect(result.quizScorePercent).toBeNull();
-		expect(result.requirements.some((r: any) => r.kind === "quiz")).toBe(false);
-		expect(result.eligible).toBe(true);
-		/* @info - And reading eligibility never mints anything: only marking a
-		 * lesson complete queues a certificate. */
-		expect(addSpy).not.toHaveBeenCalled();
+		expect(result.eligible).toBe(false);
+		expect(
+			result.requirements.find((r: any) => r.kind === "quiz"),
+		).toMatchObject({ met: false, state: "not_attempted", actual: null });
 	});
 
 	it("counts it once submitted", async () => {

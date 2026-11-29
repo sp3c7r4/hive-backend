@@ -1,7 +1,7 @@
 import { inArray } from "drizzle-orm";
 import { getDb } from "@/db/postgres.db";
 import { LessonMeetingType } from "@/enums";
-import { liveSessions, type LiveSession } from "./live-session.model";
+import { type LiveSession, liveSessions } from "./live-session.model";
 
 /**
  * @info - Lesson payloads keep the field names the frontend already consumes

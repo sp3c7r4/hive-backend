@@ -30,5 +30,37 @@ services:
       timeout: 5s
       retries: 5
 
+  # @info - The media worker: Drive copies and deck conversion. Host networking
+  # because Redis binds to 127.0.0.1 and the database is on RDS, so a bridge
+  # container would reach neither. The server's env is mounted outside /app and
+  # copied in at start, so the file the deploy wrote stays untouched.
+  #
+  # IMPORTANT: the PM2 worker must not consume the media queue as well. Set
+  # MEDIA_WORKER=container in the server's .env.production; two consumers would
+  # split the queue and let the app box pick jobs it cannot run.
+  media-worker:
+    container_name: hive-media-worker
+    restart: unless-stopped
+    build:
+      context: .
+      dockerfile: Dockerfile.media-worker
+    image: hive-media-worker
+    network_mode: host
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      MEDIA_WORKER: container
+      SOFFICE_BIN: /usr/lib/libreoffice/program/soffice
+    volumes:
+      - ./${WORKER_ENV_FILE:-.env.production}:/run/env/.env.production:ro
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >-
+        cp /run/env/.env.production /app/.env.production
+        && exec node ./dist/init.media-worker.js
+
 volumes:
   hive-redis-data:

@@ -162,6 +162,12 @@ export const lessons = pgTable(
 		pptxUrl: varchar("pptx_url", { length: 1000 }),
 		attachmentUrl: varchar("attachment_url", { length: 1000 }),
 		driveUrl: varchar("drive_url", { length: 1000 }),
+		/* @info - Ingest: where the media comes from (`drive` when we copied a file
+		 * in), which Drive file it was, and the BullMQ job currently working on it.
+		 * The job itself lives in Redis; these three are what survives a reload. */
+		mediaSource: varchar("media_source", { length: 20 }),
+		driveFileId: varchar("drive_file_id", { length: 255 }),
+		mediaJobId: varchar("media_job_id", { length: 120 }),
 		/* @info - Assessment attempt window. Nullable on every lesson type and read
 		 * only for assessments, where an absent value means untimed, so no existing
 		 * lesson changes behaviour. The CHECK that keeps it positive lives in

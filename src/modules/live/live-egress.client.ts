@@ -1,12 +1,6 @@
-import {
-	EgressClient,
-	EgressStatus,
-	EncodedFileOutput,
-	EncodedFileType,
-	EncodingOptionsPreset,
-	S3Upload,
-} from "livekit-server-sdk";
+import { EgressClient, EgressStatus } from "livekit-server-sdk";
 import { config } from "@/config";
+import { recordingStartRequest } from "./live-egress.request";
 
 /**
  * @info - LiveKit's egress API: the recorder that writes a session's room to one MP4 in
@@ -19,8 +13,10 @@ import { config } from "@/config";
  * `config.livekit.url` is the API URL (ws:// or wss://); EgressClient talks http(s) to the
  * same host. `publicUrl` is the browser-facing one and is deliberately not used here.
  *
- * Only three calls are ever made here - startRoomCompositeEgress, stopEgress and
- * listEgress (D-P5-1, D-P5-3): no track egress, no participant egress, no webhooks.
+ * Only three calls are ever made here - `startEgress`, `stopEgress` and `listEgress`
+ * (D-P5-1, D-P5-3, and D11 of the guest-door spec): no track egress, no participant
+ * egress, no webhooks. `startEgress` is the current API; the five source-specific
+ * calls it replaces, `startRoomCompositeEgress` among them, are deprecated.
  */
 const httpHost = (url: string): string => url.replace(/^ws/, "http");
 
@@ -110,42 +106,13 @@ const toSummary = (
 	};
 };
 
-/**
- * @info - One MP4, straight into the private recordings bucket (D-P5-5/D-P5-7): a room
- * composite is a single file like a call recording, and the bucket is private by
- * construction, so playback will be presigned (phase 5b). The credentials, region and
- * bucket are the ones already in config - proven to write to the recordings bucket before
- * this phase was built. The key is passed in whole; this module never invents one.
- */
-export const recordingFileOutput = (filepath: string): EncodedFileOutput =>
-	new EncodedFileOutput({
-		fileType: EncodedFileType.MP4,
-		filepath,
-		output: {
-			case: "s3",
-			value: new S3Upload({
-				accessKey: config.aws.accessKeyId,
-				secret: config.aws.secretAccessKey,
-				region: config.aws.region,
-				bucket: config.recordings.bucket,
-				/* @info - AWS proper needs no endpoint; a local/emulated S3 does. */
-				...(config.aws.s3Endpoint
-					? { endpoint: config.aws.s3Endpoint, forcePathStyle: true }
-					: {}),
-			}),
-		},
-	});
-
 /** @info - Starts the recorder on a room the caller has already authorised. */
 export const startRoomRecording = async (
 	roomName: string,
 	filepath: string,
 ): Promise<{ egressId: string }> => {
-	const info = await getEgressClient().startRoomCompositeEgress(
-		roomName,
-		recordingFileOutput(filepath),
-		/* @info - 1080p30 H.264: MP4 that a browser plays without a transcode step. */
-		{ encodingOptions: EncodingOptionsPreset.H264_1080P_30 },
+	const info = await getEgressClient().startEgress(
+		recordingStartRequest(roomName, filepath),
 	);
 	return { egressId: info.egressId };
 };

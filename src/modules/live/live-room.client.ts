@@ -25,3 +25,14 @@ export const getRoomServiceClient = (): RoomServiceClient => {
 	}
 	return client;
 };
+
+/**
+ * @info - Empties a room (D12 of the guest-door spec). A token expiry alone stops new
+ * joins; it does nothing to a participant already inside, so ending a class has to
+ * close the room itself. Called after the recorder is stopped and the row is ended,
+ * and its failure is logged rather than thrown: a class that has ended must end even
+ * when LiveKit is unreachable.
+ */
+export const deleteRoom = async (roomName: string): Promise<void> => {
+	await getRoomServiceClient().deleteRoom(roomName);
+};

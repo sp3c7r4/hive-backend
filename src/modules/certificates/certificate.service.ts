@@ -1,16 +1,16 @@
 import { eq } from "drizzle-orm";
-import { throwBadRequestError } from "@/helpers/errors/throw-errors";
-import { withPresignedUrl } from "@/helpers/storage.helper";
-import { serviceLogger } from "@/utils";
 import { config } from "@/config";
 import { getDb } from "@/db/postgres.db";
-import type { IAuthData } from "@/interfaces/auth/auth.interface";
 import { EmailJobNames } from "@/enums";
-import { EmailQueueService } from "@/services/queues/email.queue.service";
-import { CertificateMessages } from "./certificate.message";
-import { CertificateRepository } from "./certificate.repository";
+import { throwBadRequestError } from "@/helpers/errors/throw-errors";
+import { withPresignedUrl } from "@/helpers/storage.helper";
+import type { IAuthData } from "@/interfaces/auth/auth.interface";
 import { courses } from "@/modules/courses/course.model";
 import { users } from "@/modules/user/user.model";
+import { EmailQueueService } from "@/services/queues/email.queue.service";
+import { serviceLogger } from "@/utils";
+import { CertificateMessages } from "./certificate.message";
+import { CertificateRepository } from "./certificate.repository";
 
 export class CertificateService {
 	private static instance: CertificateService;
@@ -29,17 +29,20 @@ export class CertificateService {
 		this.repo = CertificateRepository.getInstance();
 	}
 
-	issue = async (authData: IAuthData, params: {
-		courseId: number;
-		enrollmentId: number;
-		completionPercent: number;
-		quizScorePercent: number;
-		attendancePercent: number;
-		minCompletion: number;
-		minQuiz: number;
-		minAttendance: number;
-		allowCertificate: boolean;
-	}) => {
+	issue = async (
+		authData: IAuthData,
+		params: {
+			courseId: number;
+			enrollmentId: number;
+			completionPercent: number;
+			quizScorePercent: number;
+			attendancePercent: number;
+			minCompletion: number;
+			minQuiz: number;
+			minAttendance: number;
+			allowCertificate: boolean;
+		},
+	) => {
 		const {
 			courseId,
 			enrollmentId,
@@ -112,7 +115,7 @@ export class CertificateService {
 					month: "long",
 					day: "numeric",
 				}),
-				dashboardUrl: `${config.server.rootDomain}/dashboard`,
+				dashboardUrl: `${config.siteUrl}/dashboard`,
 			},
 		});
 
@@ -152,10 +155,14 @@ export class CertificateService {
 			completionPercent: cert.completionPercent,
 			quizScorePercent: cert.quizScorePercent,
 			attendancePercent: cert.attendancePercent,
-			studentName: `${student?.firstName ?? ""} ${student?.lastName ?? ""}`.trim(),
+			studentName:
+				`${student?.firstName ?? ""} ${student?.lastName ?? ""}`.trim(),
 			courseTitle: course?.title ?? "Course",
-			instructorName: `${instructor?.firstName ?? ""} ${instructor?.lastName ?? ""}`.trim(),
-			fileUrl: cert.fileUrl ? withPresignedUrl(cert as any, "fileUrl").fileUrl : null,
+			instructorName:
+				`${instructor?.firstName ?? ""} ${instructor?.lastName ?? ""}`.trim(),
+			fileUrl: cert.fileUrl
+				? withPresignedUrl(cert as any, "fileUrl").fileUrl
+				: null,
 		};
 	};
 

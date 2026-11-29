@@ -9,6 +9,8 @@ export enum EmailTemplates {
 	COMMUNITY_INVITE = "community-invite",
 	ASSIGNMENT_GRADED = "assignment-graded",
 	WITHDRAWAL_PROCESSED = "withdrawal-processed",
+	BLOG_PUBLISHED = "blog-published",
+	LIVE_SESSION_INVITE = "live-session-invite",
 }
 
 export enum Templates {

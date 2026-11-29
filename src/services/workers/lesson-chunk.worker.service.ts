@@ -6,19 +6,20 @@
  */
 import type { Job } from "bullmq";
 import { eq, sql } from "drizzle-orm";
-import { getDb } from "@/db/postgres.db";
-import { logger } from "@/utils";
-import { BaseWorkerService } from "@/bases/services/base.worker.service";
-import { JobNames, QueueNames } from "@/enums";
 import { RelationalRepository } from "@/bases/repositories/relational.repository";
-import { lessons } from "@/modules/courses/course.model";
-import { quizQuestions } from "@/modules/assessments/assessment.model";
-import { EmbeddingService } from "@/services/ai/embedding.service";
+import { BaseWorkerService } from "@/bases/services/base.worker.service";
+import { getDb } from "@/db/postgres.db";
+import { JobNames, QueueNames } from "@/enums";
 import {
 	chunkText,
 	extractLessonText,
+	stripHtml,
 } from "@/helpers/ai/lesson-content.helper";
+import { quizQuestions } from "@/modules/assessments/assessment.model";
+import { lessons } from "@/modules/courses/course.model";
+import { EmbeddingService } from "@/services/ai/embedding.service";
 import type { LessonChunkJobData } from "@/services/queues/lesson-chunk.queue.service";
+import { logger } from "@/utils";
 
 export class LessonChunkWorkerService extends BaseWorkerService<LessonChunkJobData> {
 	private static instance: LessonChunkWorkerService;
@@ -37,7 +38,9 @@ export class LessonChunkWorkerService extends BaseWorkerService<LessonChunkJobDa
 		});
 	}
 
-	protected override async process(job: Job<LessonChunkJobData>): Promise<void> {
+	protected override async process(
+		job: Job<LessonChunkJobData>,
+	): Promise<void> {
 		const { lessonId, courseId } = job.data;
 		const db = getDb();
 
@@ -45,11 +48,15 @@ export class LessonChunkWorkerService extends BaseWorkerService<LessonChunkJobDa
 			lessonId,
 		);
 		if (!lesson) {
-			this.workerLog.warn(`[LessonChunk] Lesson ${lessonId} not found, skipping`);
+			this.workerLog.warn(
+				`[LessonChunk] Lesson ${lessonId} not found, skipping`,
+			);
 			return;
 		}
 		if (lesson.status !== "published") {
-			this.workerLog.info(`[LessonChunk] Lesson ${lessonId} not published, skipping`);
+			this.workerLog.info(
+				`[LessonChunk] Lesson ${lessonId} not published, skipping`,
+			);
 			return;
 		}
 
@@ -58,7 +65,14 @@ export class LessonChunkWorkerService extends BaseWorkerService<LessonChunkJobDa
 			quizQuestions,
 			db,
 		).findMany(eq(quizQuestions.lessonId, lessonId));
-		const text = await extractLessonText(lesson, questions);
+		/* @info - Every lesson is indexed with its title and description, not only
+		 * its body: a video or live lesson has no transcript, and without this a
+		 * student asking about one got nothing about that lesson at all. */
+		const extracted = await extractLessonText(lesson, questions);
+		const meta = [lesson.title, stripHtml(lesson.description ?? "")]
+			.filter(Boolean)
+			.join(". ");
+		const text = [meta, extracted].filter(Boolean).join("\n\n");
 		if (!text) {
 			this.workerLog.info(
 				`[LessonChunk] Lesson ${lessonId} has no groundable text, skipping`,

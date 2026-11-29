@@ -1,5 +1,6 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { getDb } from "@/db/postgres.db";
+import { withPresignedUrl } from "@/helpers/storage.helper";
 import { communityMembers } from "./community.model";
 
 /**
@@ -44,4 +45,59 @@ export const withActiveMemberCount = async <T extends { id: number }>(
 ): Promise<T & { memberCount: number }> => {
 	const counts = await countActiveMembers([Number(row.id)]);
 	return { ...row, memberCount: counts.get(Number(row.id)) ?? 0 };
+};
+
+export interface MemberPreview {
+	name: string;
+	avatarUrl: string | null;
+}
+
+/**
+ * @info - The faces a listing shows beside "128 members": the first few active
+ * members per community, so a card can prove the community exists. One query for
+ * the whole page, two rows per community, newest joins last.
+ */
+export const memberPreviews = async (
+	communityIds: number[],
+	perCommunity = 2,
+): Promise<Map<number, MemberPreview[]>> => {
+	const ids = [...new Set(communityIds.filter((id) => Number.isFinite(id)))];
+	if (ids.length === 0) return new Map();
+
+	const rows = await getDb().execute<{
+		community_id: number;
+		first_name: string;
+		last_name: string | null;
+		avatar_url: string | null;
+	}>(sql`
+		select community_id, first_name, last_name, avatar_url
+		from (
+			select m.community_id, u.first_name, u.last_name, u.avatar_url,
+				row_number() over (
+					partition by m.community_id order by m.joined_at
+				) as rn
+			from community_members m
+			join users u on u.id = m.user_id
+			where m.status = 'active'
+				and m.community_id in (${sql.join(
+					ids.map((id) => sql`${id}`),
+					sql`, `,
+				)})
+		) ranked
+		where rn <= ${perCommunity}
+	`);
+
+	const previews = new Map<number, MemberPreview[]>();
+	for (const row of rows.rows) {
+		const id = Number(row.community_id);
+		const list = previews.get(id) ?? [];
+		list.push({
+			name: [row.first_name, row.last_name].filter(Boolean).join(" ").trim(),
+			avatarUrl: row.avatar_url
+				? withPresignedUrl({ avatarUrl: row.avatar_url }, "avatarUrl").avatarUrl
+				: null,
+		});
+		previews.set(id, list);
+	}
+	return previews;
 };

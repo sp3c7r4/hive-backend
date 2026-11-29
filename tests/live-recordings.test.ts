@@ -23,7 +23,7 @@ import { liveRouter } from "@/modules/live/live.routes";
 import { LiveService } from "@/modules/live/live.service";
 import type { EgressInfoSummary } from "@/modules/live/live-egress.client";
 import * as egressClient from "@/modules/live/live-egress.client";
-import { recordingFileOutput } from "@/modules/live/live-egress.client";
+import { recordingStartRequest } from "@/modules/live/live-egress.request";
 import { LiveSessionService } from "@/modules/live/live-session.service";
 import { StorageService } from "@/services";
 
@@ -361,16 +361,31 @@ describe("Live sessions phase 5 (recording capture, playback and deletion)", () 
 		expect(state.expired).toBe(false);
 	});
 
-	it("sends exactly one MP4 into the private recordings bucket", () => {
-		const output = recordingFileOutput(recordingKeyFor(lessonSessionId));
+	it("sends exactly one MP4 into the private recordings bucket, through startEgress", () => {
+		const request = recordingStartRequest(
+			`session-${lessonSessionId}`,
+			recordingKeyFor(lessonSessionId),
+		);
 
-		expect(output.fileType).toBe(EncodedFileType.MP4);
-		expect(output.filepath).toBe(recordingKeyFor(lessonSessionId));
-		expect(output.output.case).toBe("s3");
-		if (output.output.case !== "s3") throw new Error("expected an S3 output");
-		expect(output.output.value.bucket).toBe(config.recordings.bucket);
-		expect(output.output.value.region).toBe(config.aws.region);
-		expect(output.output.value.accessKey).toBe(config.aws.accessKeyId);
+		/* @info - The current API, not the deprecated source-specific call: one template
+		 * source, one file output, and storage set once on the request (D11). */
+		expect(request.source.case).toBe("template");
+		expect(request.outputs).toHaveLength(1);
+		const output = request.outputs[0]!;
+		expect(output.config.case).toBe("file");
+		if (output.config.case !== "file")
+			throw new Error("expected a file output");
+		expect(output.config.value.fileType).toBe(EncodedFileType.MP4);
+		expect(output.config.value.filepath).toBe(recordingKeyFor(lessonSessionId));
+
+		expect(request.storage?.provider.case).toBe("s3");
+		if (request.storage?.provider.case !== "s3") {
+			throw new Error("expected request-level S3 storage");
+		}
+		const s3 = request.storage.provider.value;
+		expect(s3.bucket).toBe(config.recordings.bucket);
+		expect(s3.region).toBe(config.aws.region);
+		expect(s3.accessKey).toBe(config.aws.accessKeyId);
 	});
 
 	it("refuses an enrolled student with 403 and never calls LiveKit", async () => {
@@ -557,7 +572,11 @@ describe("Live sessions phase 5 (recording capture, playback and deletion)", () 
 		await stampRecording(lessonSessionId, RecordingStatus.READY);
 
 		await expect(
-			recordings.recordingUrlFor(auth(enrolledUserId), lessonSessionId, "share"),
+			recordings.recordingUrlFor(
+				auth(enrolledUserId),
+				lessonSessionId,
+				"share",
+			),
 		).rejects.toThrow(/Copying a shareable link/);
 
 		expect(presignSpy()).not.toHaveBeenCalled();
@@ -1045,11 +1064,7 @@ describe("Live sessions phase 5 (recording capture, playback and deletion)", () 
 		/* the managing side gets the same answer: the object is not there for anyone, and a
 		 * download of nothing is not a download */
 		const host = await capture(() =>
-			recordings.recordingUrlFor(
-				auth(hostUserId),
-				lessonSessionId,
-				"download",
-			),
+			recordings.recordingUrlFor(auth(hostUserId), lessonSessionId, "download"),
 		);
 		expect(host!.status).toBe(410);
 
@@ -1309,6 +1324,7 @@ describe("Live sessions phase 5 (recording capture, playback and deletion)", () 
 				"kind",
 				"lesson",
 				"meetingUrl",
+				"requiresApproval",
 				"recording",
 				"startsAt",
 				"status",

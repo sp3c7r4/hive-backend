@@ -1,6 +1,12 @@
 import type { Context } from "hono";
 import { StatusCodes } from "http-status-codes";
-import { sendSuccessResponse } from "@/helpers";
+import { sendErrorResponse, sendSuccessResponse } from "@/helpers";
+import { CommunityMessages } from "./community.message";
+import {
+	buildInviteTemplate,
+	emailsFromInviteFile,
+	type InviteFileFormat,
+} from "./community-invite.template";
 import { CommunityMemberService } from "./community-member.service";
 
 export class CommunityMemberController {
@@ -155,6 +161,74 @@ export class CommunityMemberController {
 		});
 	};
 
+	/** @info - The template is a download, not JSON, and needs the bearer token, so the web
+	 * side fetches it as a blob. */
+	inviteTemplate = async (c: Context) => {
+		const format = c.req.query("format") ?? "csv";
+		if (format !== "csv" && format !== "xlsx") {
+			return sendErrorResponse(
+				c,
+				{ message: CommunityMessages.INVITE_FILE_TYPE },
+				StatusCodes.BAD_REQUEST,
+			);
+		}
+
+		const { buffer, contentType, filename } = buildInviteTemplate(
+			format as InviteFileFormat,
+		);
+		/* @info - Copied into a plain Uint8Array: Hono's body accepts that and refuses a
+		 * Node Buffer, whose backing store may be shared. */
+		const bytes = new Uint8Array(buffer.byteLength);
+		bytes.set(buffer);
+		return c.body(bytes, StatusCodes.OK, {
+			"Content-Type": contentType,
+			"Content-Disposition": `attachment; filename="${filename}"`,
+		});
+	};
+
+	/** @info - Parse only. The addresses come back for the same bulk call the textarea
+	 * uses, so the per-address outcomes are reported in one place. */
+	importInvites = async (c: Context) => {
+		const body = await c.req.parseBody();
+		const file = body.file;
+
+		if (!(file instanceof File)) {
+			return sendErrorResponse(
+				c,
+				{ message: CommunityMessages.INVITE_FILE_MISSING },
+				StatusCodes.BAD_REQUEST,
+			);
+		}
+		if (!/\.(txt|csv|xlsx|xls)$/i.test(file.name)) {
+			return sendErrorResponse(
+				c,
+				{ message: CommunityMessages.INVITE_FILE_TYPE },
+				StatusCodes.BAD_REQUEST,
+			);
+		}
+
+		const { emails, ignored } = emailsFromInviteFile(
+			Buffer.from(await file.arrayBuffer()),
+			file.name,
+		);
+		if (emails.length === 0) {
+			return sendErrorResponse(
+				c,
+				{ message: CommunityMessages.INVITE_FILE_EMPTY },
+				StatusCodes.BAD_REQUEST,
+			);
+		}
+		if (emails.length > 200) {
+			return sendErrorResponse(
+				c,
+				{ message: CommunityMessages.INVITE_FILE_TOO_MANY },
+				StatusCodes.BAD_REQUEST,
+			);
+		}
+
+		return sendSuccessResponse(c, { emails, ignored });
+	};
+
 	cancelInvite = async (c: Context) => {
 		const authData = c.get("authData");
 		const slug = c.req.param("slug") as string;
@@ -173,7 +247,11 @@ export class CommunityMemberController {
 		const slug = c.req.param("slug") as string;
 		const body = await c.req.json().catch(() => ({}));
 
-		const data = await this.service.joinCommunity(authData, slug, body.paymentReference);
+		const data = await this.service.joinCommunity(
+			authData,
+			slug,
+			body.paymentReference,
+		);
 		return sendSuccessResponse(
 			c,
 			{

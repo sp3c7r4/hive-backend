@@ -9,6 +9,17 @@ config({ path: envFile, override: true });
 const EnvSchema = z.object({
 	PORT: z.coerce.number(),
 	FRONTEND_URL: z.string().default("http://localhost:3000"),
+	/* @info - Which storage root new objects land under (dev/, staging/, prod/), so a
+	 * bucket shared by three environments stays readable. Never from a request. */
+	DEPLOY_ENV: z.enum(["dev", "staging", "prod"]).default("dev"),
+	/* @info - Where the media queue is consumed. "inline" is the single worker
+	 * process as before; "container" means the converter image owns media jobs, so
+	 * init.workers.ts must not register them. Two consumers would split the queue
+	 * and let the host pick pptx jobs it cannot convert. */
+	MEDIA_WORKER: z.enum(["inline", "container"]).default("inline"),
+	/* @info - Defaulted from FRONTEND_URL's sibling PORT so an environment written
+	 * before Drive existed still boots; only the Drive consent needs it. */
+	GOOGLE_DRIVE_REDIRECT_URI: z.string().optional(),
 	POSTGRES_DB_NAME: z.string(),
 	POSTGRES_USER: z.string(),
 	POSTGRES_PASSWORD: z.string(),
@@ -114,6 +125,10 @@ const EnvSchema = z.object({
 	LIVEKIT_API_KEY: z.string().default("devkey"),
 	LIVEKIT_API_SECRET: z.string().default("secret"),
 	LIVEKIT_ROOM_PREFIX: z.string().default(""),
+	/* @info - Signs the guest door's invite tokens and lobby tickets. Deliberately
+	 * its own key, not ENCRYPTION_KEY: rotating one must not open the other's
+	 * secrets, and a short-lived ticket has a different blast radius. */
+	LIVE_TICKET_SECRET: z.string().min(32),
 });
 
 export type EnvType = z.infer<typeof EnvSchema>;
