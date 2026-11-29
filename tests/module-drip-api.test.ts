@@ -282,7 +282,10 @@ describe("the date itself", () => {
 describe("what a student receives", () => {
 	it("gets stubs for a module that has not opened, and no content of any kind", async () => {
 		const rows = await lessonsOf(
-			await get(`/modules/${lockedModuleId}/lessons`, tokens[STUDENT_AUTH] as string),
+			await get(
+				`/modules/${lockedModuleId}/lessons`,
+				tokens[STUDENT_AUTH] as string,
+			),
 		);
 		expect(rows).toHaveLength(3);
 		for (const row of rows) {
@@ -291,7 +294,9 @@ describe("what a student receives", () => {
 			expect(row.lockReason).toBe("module_not_open");
 			expect(row.title).toBeTruthy();
 			/* The date the module opens rides along, so the UI needs no second call. */
-			expect(new Date(row.unlockAt as string).getTime()).toBeGreaterThan(Date.now());
+			expect(new Date(row.unlockAt as string).getTime()).toBeGreaterThan(
+				Date.now(),
+			);
 			/* The keys a stub must never carry, named so a future filter cannot "help". */
 			for (const leaked of [
 				"description",
@@ -314,7 +319,10 @@ describe("what a student receives", () => {
 
 	it("gets the real lessons of a module that is open, and of one whose date has passed", async () => {
 		const open = await lessonsOf(
-			await get(`/modules/${openModuleId}/lessons`, tokens[STUDENT_AUTH] as string),
+			await get(
+				`/modules/${openModuleId}/lessons`,
+				tokens[STUDENT_AUTH] as string,
+			),
 		);
 		expect(open[0].id).toBe(openLessonId);
 		expect(open[0].status).toBe("published");
@@ -346,7 +354,10 @@ describe("what a student receives", () => {
 
 describe("the owner and an admin", () => {
 	it("sees the whole module, lessons included, and no lock", async () => {
-		for (const token of [tokens[OWNER_AUTH] as string, tokens[ADMIN_AUTH] as string]) {
+		for (const token of [
+			tokens[OWNER_AUTH] as string,
+			tokens[ADMIN_AUTH] as string,
+		]) {
 			const rows = await lessonsOf(
 				await get(`/modules/${lockedModuleId}/lessons`, token),
 			);
@@ -386,10 +397,14 @@ describe("every path that names a lesson by id", () => {
 		expect(take.status).toBe(403);
 		expect(JSON.stringify(await take.json())).toMatch(/module is not open/i);
 
-		const submit = await post(`/quiz/attempts`, tokens[STUDENT_AUTH] as string, {
-			lessonId: lockedQuizLessonId,
-			answers: [{ questionId: quizQuestionId, selectedAnswer: "a" }],
-		});
+		const submit = await post(
+			`/quiz/attempts`,
+			tokens[STUDENT_AUTH] as string,
+			{
+				lessonId: lockedQuizLessonId,
+				answers: [{ questionId: quizQuestionId, selectedAnswer: "a" }],
+			},
+		);
 		expect(submit.status).toBe(403);
 		expect(JSON.stringify(await submit.json())).toMatch(/module is not open/i);
 
@@ -403,7 +418,9 @@ describe("every path that names a lesson by id", () => {
 			},
 		);
 		expect(autosave.status).toBe(403);
-		expect(JSON.stringify(await autosave.json())).toMatch(/module is not open/i);
+		expect(JSON.stringify(await autosave.json())).toMatch(
+			/module is not open/i,
+		);
 
 		const start = await post(
 			`/quiz/lessons/${lockedAssessmentLessonId}/assessment/start`,
@@ -452,17 +469,25 @@ describe("every path that names a lesson by id", () => {
 
 describe("setting the date", () => {
 	it("stores midnight in Lagos for a bare date, and clears on null", async () => {
-		const set = await patch(`/modules/${openModuleId}`, tokens[OWNER_AUTH] as string, {
-			unlockAt: "2026-10-19",
-		});
+		const set = await patch(
+			`/modules/${openModuleId}`,
+			tokens[OWNER_AUTH] as string,
+			{
+				unlockAt: "2026-10-19",
+			},
+		);
 		expect(set.status).toBe(200);
 		expect(new Date(await unlockAtOf(openModuleId)).toISOString()).toBe(
 			"2026-10-18T23:00:00.000Z",
 		);
 
-		const cleared = await patch(`/modules/${openModuleId}`, tokens[OWNER_AUTH] as string, {
-			unlockAt: null,
-		});
+		const cleared = await patch(
+			`/modules/${openModuleId}`,
+			tokens[OWNER_AUTH] as string,
+			{
+				unlockAt: null,
+			},
+		);
 		expect(cleared.status).toBe(200);
 		expect(await unlockAtOf(openModuleId)).toBeNull();
 	});
@@ -470,9 +495,13 @@ describe("setting the date", () => {
 	it("refuses a date it cannot read, and a stranger, without touching the row", async () => {
 		const before = await unlockAtOf(openModuleId);
 
-		const bad = await patch(`/modules/${openModuleId}`, tokens[OWNER_AUTH] as string, {
-			unlockAt: "next tuesday",
-		});
+		const bad = await patch(
+			`/modules/${openModuleId}`,
+			tokens[OWNER_AUTH] as string,
+			{
+				unlockAt: "next tuesday",
+			},
+		);
 		expect(bad.status).toBe(400);
 		expect(await unlockAtOf(openModuleId)).toBe(before);
 
@@ -501,7 +530,12 @@ describe("setting the date", () => {
 	});
 
 	it("revokes access for a student who already finished a lesson in it", async () => {
-		/* Open the door, complete the lesson, then close it. */
+		/* Open the door, complete the lesson, then close it. The closing date is a week
+		 * ahead of the run, because a fixed one drifts into the past and the module then
+		 * rightly stays open. */
+		const closedUntil = new Date(Date.now() + 7 * 86_400_000)
+			.toISOString()
+			.slice(0, 10);
 		await patch(`/modules/${openModuleId}`, tokens[OWNER_AUTH] as string, {
 			unlockAt: null,
 		});
@@ -512,12 +546,14 @@ describe("setting the date", () => {
 		);
 		expect(before.status).toBe(200);
 
-		const progressBefore = (await one(
-			`SELECT progress_percent FROM enrollments WHERE id = ${enrollmentId}`,
-		))?.progress_percent;
+		const progressBefore = (
+			await one(
+				`SELECT progress_percent FROM enrollments WHERE id = ${enrollmentId}`,
+			)
+		)?.progress_percent;
 
 		await patch(`/modules/${openModuleId}`, tokens[OWNER_AUTH] as string, {
-			unlockAt: "2026-10-19",
+			unlockAt: closedUntil,
 		});
 
 		const after = await patch(
@@ -537,9 +573,11 @@ describe("setting the date", () => {
 
 		/* @info - Locking a module revokes access but must not quietly move a student's
 		 * own progress: what they finished, they keep. */
-		const progressAfter = (await one(
-			`SELECT progress_percent FROM enrollments WHERE id = ${enrollmentId}`,
-		))?.progress_percent;
+		const progressAfter = (
+			await one(
+				`SELECT progress_percent FROM enrollments WHERE id = ${enrollmentId}`,
+			)
+		)?.progress_percent;
 		expect(String(progressAfter)).toBe(String(progressBefore));
 	});
 });

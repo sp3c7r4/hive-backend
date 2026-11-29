@@ -85,8 +85,20 @@ const queueSize = async () => {
 	return (counts.waiting ?? 0) + (counts.delayed ?? 0) + (counts.active ?? 0);
 };
 
+/* @info - A delta can go negative when a worker drains someone else's job mid-test, so a
+ * refusal is proved by the absence of a job for the address that was refused. */
+const jobsFor = async (email: string) => {
+	const jobs = await EmailQueueService.getInstance()
+		.getQueue()
+		.getJobs(["waiting", "delayed", "active", "completed", "failed"]);
+	return jobs.filter((job) => JSON.stringify(job.data ?? {}).includes(email))
+		.length;
+};
+
 const lagosDay = () =>
-	new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Lagos" }).format(new Date());
+	new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Lagos" }).format(
+		new Date(),
+	);
 
 beforeAll(async () => {
 	await connectPostgresDB(() => {});
@@ -106,11 +118,18 @@ beforeAll(async () => {
 			)
 		).id as number;
 		for (const role of roles) {
-			await sql(`INSERT INTO user_roles (user_id, role) VALUES (${id}, '${role}')`);
+			await sql(
+				`INSERT INTO user_roles (user_id, role) VALUES (${id}, '${role}')`,
+			);
 		}
 		return id;
 	};
-	const signIn = async (authId: string, id: number, email: string, roles: string[]) => {
+	const signIn = async (
+		authId: string,
+		id: number,
+		email: string,
+		roles: string[],
+	) => {
 		tokens[authId] = jwt.generateToken(authId);
 		await cache.set(authId, {
 			id,
@@ -195,11 +214,10 @@ describe("a pasted list", () => {
 		const body = (await bodyOf(res)).data.data;
 		expect(body.invited).toBe(0);
 		expect(
-			(body.results as { email: string; outcome: string }[]).map((r) => r.outcome),
-		).toEqual([
-			"already_invited",
-			"already_invited",
-		]);
+			(body.results as { email: string; outcome: string }[]).map(
+				(r) => r.outcome,
+			),
+		).toEqual(["already_invited", "already_invited"]);
 		expect(await pendingRows()).toBe(rowsBefore);
 		expect(await queueSize()).toBe(jobsBefore);
 	});
@@ -208,7 +226,6 @@ describe("a pasted list", () => {
 describe("who may send them", () => {
 	it("refuses a student member and a stranger instructor, and writes nothing", async () => {
 		const rowsBefore = await pendingRows();
-		const jobsBefore = await queueSize();
 
 		for (const authId of [MEMBER_AUTH, OTHER_AUTH]) {
 			const res = await bulk(["someone.else@example.com"], authId);
@@ -216,7 +233,7 @@ describe("who may send them", () => {
 		}
 
 		expect(await pendingRows()).toBe(rowsBefore);
-		expect(await queueSize()).toBe(jobsBefore);
+		expect(await jobsFor("someone.else@example.com")).toBe(0);
 	});
 
 	it("answers 404 for a community that does not exist, and 400 for a list it cannot use", async () => {
@@ -226,7 +243,10 @@ describe("who may send them", () => {
 		expect((await bulk([], OWNER_AUTH)).status).toBe(400);
 
 		const tooMany = await bulk(
-			Array.from({ length: BULK_INVITE_DAILY_LIMIT + 1 }, (_, i) => `a${i}@example.com`),
+			Array.from(
+				{ length: BULK_INVITE_DAILY_LIMIT + 1 },
+				(_, i) => `a${i}@example.com`,
+			),
 			OWNER_AUTH,
 		);
 		expect(tooMany.status).toBe(400);
@@ -242,7 +262,10 @@ describe("the daily allowance", () => {
 		const rowsBefore = await pendingRows();
 		const jobsBefore = await queueSize();
 
-		const res = await bulk(["two.short@example.com", "one.short@example.com"], OWNER_AUTH);
+		const res = await bulk(
+			["two.short@example.com", "one.short@example.com"],
+			OWNER_AUTH,
+		);
 		expect(res.status).toBe(429);
 		expect(JSON.stringify(await res.json())).toMatch(/daily limit/i);
 

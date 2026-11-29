@@ -23,6 +23,20 @@ const mocks = vi.hoisted(() => {
 		select: vi.fn(() => ({
 			from: vi.fn(() => ({ where: vi.fn(() => queryChain) })),
 		})),
+		/* @info - submit() now asks the lesson-visibility helper whether the student may
+		 * see the lesson, and that helper is a raw getDb().execute. The rule itself is
+		 * covered by the drip suite; here it only has to answer yes. */
+		execute: vi.fn(async () => ({
+			rows: [
+				{
+					lesson_status: "published",
+					course_status: "published",
+					instructor_id: 6,
+					module_unlock_at: null,
+					is_admin: false,
+				},
+			],
+		})),
 	};
 	return { submissionRepo, lessonRepo, courseRepo, moduleRepo, emailAdd, db };
 });

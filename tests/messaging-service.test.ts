@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /* Mocks — same pattern as submission-service.test.ts: setup.ts pre-loads the
  * route graph, so we reset modules and load the service fresh per test. */
@@ -21,10 +21,17 @@ const mocks = vi.hoisted(() => {
 		findCommunityConversation: vi.fn(),
 		getMembershipStatus: vi.fn(),
 	};
-	const userRow = { id: 5, firstName: "Peer", lastName: "User", email: "peer@hive.test" };
+	const userRow = {
+		id: 5,
+		firstName: "Peer",
+		lastName: "User",
+		email: "peer@hive.test",
+	};
 	const queryChain = { limit: vi.fn(async () => [userRow]) };
 	const db = {
-		select: vi.fn(() => ({ from: vi.fn(() => ({ where: vi.fn(() => queryChain) })) })),
+		select: vi.fn(() => ({
+			from: vi.fn(() => ({ where: vi.fn(() => queryChain) })),
+		})),
 	};
 	const publishUser = vi.fn();
 	const redis = {
@@ -53,7 +60,9 @@ vi.mock("@/services/cache.service", () => ({
 
 async function loadService() {
 	vi.resetModules();
-	const { MessagingService } = await import("@/modules/messaging/messaging.service");
+	const { MessagingService } = await import(
+		"@/modules/messaging/messaging.service"
+	);
 	return MessagingService.getInstance();
 }
 
@@ -107,10 +116,17 @@ describe("MessagingService.createConversation", () => {
 			id === 6 ? "student" : "instructor",
 		);
 		mocks.repo.createDirect.mockResolvedValue({ id: 7 });
-		mocks.repo.listForUser.mockResolvedValue([{ ...convRow, id: 7, peerId: 5 }]);
+		mocks.repo.listForUser.mockResolvedValue([
+			{ ...convRow, id: 7, peerId: 5 },
+		]);
 
 		const result = await service.createConversation(auth, 5);
-		expect(mocks.repo.createDirect).toHaveBeenCalledWith(6, "student", 5, "instructor");
+		expect(mocks.repo.createDirect).toHaveBeenCalledWith(
+			6,
+			"student",
+			5,
+			"instructor",
+		);
 		expect(result.id).toBe(7);
 	});
 });
@@ -143,12 +159,17 @@ describe("MessagingService.send", () => {
 		await service.send(auth, { recipientId: 5, content: "hello" });
 
 		expect(mocks.publishUser).toHaveBeenCalledTimes(4);
-		const types = mocks.publishUser.mock.calls.map(([uid, env]) => [uid, env?.data?.type]);
+		const types = mocks.publishUser.mock.calls.map(([uid, env]) => [
+			uid,
+			env?.data?.type,
+		]);
 		expect(types.filter(([, t]) => t === "message:new")).toEqual([
 			[5, "message:new"],
 			[6, "message:new"],
 		]);
-		expect(types.filter(([, t]) => t === "conversation:updated")).toHaveLength(2);
+		expect(types.filter(([, t]) => t === "conversation:updated")).toHaveLength(
+			2,
+		);
 	});
 
 	it("rejects the 31st message in a minute with 429", async () => {
@@ -156,10 +177,12 @@ describe("MessagingService.send", () => {
 		mocks.redis.incr.mockReset();
 		mocks.redis.incr.mockResolvedValueOnce(30).mockResolvedValueOnce(31);
 
-		await expect(service.send(auth, { recipientId: 5, content: "ok" })).resolves.toBeTruthy();
-		await expect(service.send(auth, { recipientId: 5, content: "ok" })).rejects.toThrow(
-			"sending messages too fast",
-		);
+		await expect(
+			service.send(auth, { recipientId: 5, content: "ok" }),
+		).resolves.toBeTruthy();
+		await expect(
+			service.send(auth, { recipientId: 5, content: "ok" }),
+		).rejects.toThrow("sending messages too fast");
 	});
 
 	it("rejects empty messages (no content, no attachment)", async () => {
@@ -171,16 +194,23 @@ describe("MessagingService.send", () => {
 
 	it("rejects messaging yourself", async () => {
 		const service = await loadService();
-		await expect(service.send(auth, { recipientId: 6, content: "hi" })).rejects.toThrow(
-			"You cannot message yourself",
-		);
+		await expect(
+			service.send(auth, { recipientId: 6, content: "hi" }),
+		).rejects.toThrow("You cannot message yourself");
 	});
 
 	it("persists the message with trimmed content", async () => {
 		const service = await loadService();
-		const result = await service.send(auth, { recipientId: 5, content: "  hello  " });
+		const result = await service.send(auth, {
+			recipientId: 5,
+			content: "  hello  ",
+		});
 		expect(mocks.repo.insertMessage).toHaveBeenCalledWith(
-			expect.objectContaining({ conversationId: 1, content: "hello", type: "text" }),
+			expect.objectContaining({
+				conversationId: 1,
+				content: "hello",
+				type: "text",
+			}),
 		);
 		expect(result.message!.id).toBe(10);
 	});
@@ -319,7 +349,10 @@ describe("MessagingService.listMessages / markRead", () => {
 		await service.markRead(auth, 1);
 
 		expect(mocks.publishUser).toHaveBeenCalledTimes(2);
-		const types = mocks.publishUser.mock.calls.map(([uid, env]) => [uid, env?.data?.type]);
+		const types = mocks.publishUser.mock.calls.map(([uid, env]) => [
+			uid,
+			env?.data?.type,
+		]);
 		expect(types).toEqual([
 			[6, "message:read"],
 			[5, "message:read"],
@@ -330,9 +363,18 @@ describe("MessagingService.listMessages / markRead", () => {
 		const service = await loadService();
 		mocks.repo.isParticipant.mockResolvedValue(true);
 		const mk = (id: number) => ({
-			id, conversationId: 1, senderId: 6, type: "text", content: `m${id}`,
-			attachmentUrl: null, readAt: null, createdAt: new Date(), deletedAt: null,
-			senderFirstName: "Testing", senderLastName: "User", senderEmail: "s@hive.test",
+			id,
+			conversationId: 1,
+			senderId: 6,
+			type: "text",
+			content: `m${id}`,
+			attachmentUrl: null,
+			readAt: null,
+			createdAt: new Date(),
+			deletedAt: null,
+			senderFirstName: "Testing",
+			senderLastName: "User",
+			senderEmail: "s@hive.test",
 			senderAvatarUrl: null,
 		});
 		// Repo returns newest-first with limit+1 rows (hasMore when 3 rows for limit 2)
@@ -353,7 +395,11 @@ describe("MessagingService.remove", () => {
 
 	it("only the sender can delete their message", async () => {
 		const service = await loadService();
-		mocks.repo.findMessage.mockResolvedValue({ id: 1, conversationId: 1, senderId: 5 });
+		mocks.repo.findMessage.mockResolvedValue({
+			id: 1,
+			conversationId: 1,
+			senderId: 5,
+		});
 		await expect(service.remove(auth, 1)).rejects.toThrow(
 			"You can only delete your own messages",
 		);
@@ -362,15 +408,24 @@ describe("MessagingService.remove", () => {
 
 	it("deletes own message with soft delete", async () => {
 		const service = await loadService();
-		mocks.repo.findMessage.mockResolvedValue({ id: 1, conversationId: 1, senderId: 6 });
+		mocks.repo.findMessage.mockResolvedValue({
+			id: 1,
+			conversationId: 1,
+			senderId: 6,
+		});
 		mocks.repo.softDeleteMessage.mockResolvedValue({
-			id: 1, conversationId: 1, senderId: 6, deletedAt: new Date(),
+			id: 1,
+			conversationId: 1,
+			senderId: 6,
+			deletedAt: new Date(),
 		});
 		mocks.repo.getParticipantIds.mockResolvedValue([6, 5]);
 
 		const result = await service.remove(auth, 1);
 		expect(result).toEqual({ messageId: 1, conversationId: 1 });
-		expect(mocks.repo.softDeleteMessage).toHaveBeenCalledWith(1);
+		/* @info - The repository scopes the delete by sender, so a stale row cannot be
+		 * removed by an id alone. */
+		expect(mocks.repo.softDeleteMessage).toHaveBeenCalledWith(1, 6);
 		expect(mocks.publishUser).toHaveBeenCalledTimes(2);
 	});
 });

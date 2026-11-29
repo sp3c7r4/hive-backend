@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => {
 	const results: any[] = [];
@@ -19,7 +19,9 @@ vi.mock("@/db/postgres.db", () => ({ getDb: () => mocks.db }));
 
 async function loadService() {
 	vi.resetModules();
-	const { StudentDashboardService } = await import("@/modules/student/student.service");
+	const { StudentDashboardService } = await import(
+		"@/modules/student/student.service"
+	);
 	return StudentDashboardService.getInstance();
 }
 
@@ -33,10 +35,13 @@ const enrollRow = {
 	instructorName: "Sarafa",
 	enrolledAt: new Date("2026-08-30T10:00:00Z"),
 };
+/* @info - A fixed due date would drift into the past, and the dashboard rightly
+ * drops past-due work, so the fixture stays a week ahead of whenever this runs. */
+const dueSoonAt = new Date(Date.now() + 7 * 86_400_000).toISOString();
 const assignmentRow = {
 	lessonId: 6,
 	title: "Assignment",
-	settings: { dueDate: "2026-09-15T14:00:00.000Z" },
+	settings: { dueDate: dueSoonAt },
 	courseId: 5,
 	courseTitle: "Introduction To Typescript",
 	courseSlug: "introduction-to-typescript-1",
@@ -61,7 +66,14 @@ describe("StudentDashboardService", () => {
 			[{ courseId: 5, total: 6 }], // 3 lesson counts
 			[assignmentRow], // 4 assignment lessons
 			[{ lessonId: 6, status: "pending" }], // 5 submissions
-			[{ id: 1, title: "Bread", amount: 4000000, time: new Date("2026-08-31T09:00:00Z") }], // 6 payments
+			[
+				{
+					id: 1,
+					title: "Bread",
+					amount: 4000000,
+					time: new Date("2026-08-31T09:00:00Z"),
+				},
+			], // 6 payments
 			[certRow], // 7 certificates (activity)
 			[certRow], // 8 certificates (list)
 		);
@@ -75,12 +87,14 @@ describe("StudentDashboardService", () => {
 			progressPercent: 83,
 			instructorName: "Sarafa",
 		});
-		expect(d.continueLearning[0]!.coverImageUrl).toContain("images/coverImage/x.jpg");
+		expect(d.continueLearning[0]!.coverImageUrl).toContain(
+			"images/coverImage/x.jpg",
+		);
 
 		expect(d.dueSoon).toHaveLength(1);
 		expect(d.dueSoon[0]).toMatchObject({
 			lessonId: 6,
-			dueAt: "2026-09-15T14:00:00.000Z",
+			dueAt: dueSoonAt,
 			submissionStatus: "pending",
 		});
 
@@ -92,7 +106,9 @@ describe("StudentDashboardService", () => {
 
 		expect(d.certificates).toHaveLength(1);
 		expect(d.certificates[0]!.code).toBe("HIVE-2-5-TEST");
-		expect(d.certificates[0]!.fileUrl).toContain("certificates/HIVE-2-5-TEST.png");
+		expect(d.certificates[0]!.fileUrl).toContain(
+			"certificates/HIVE-2-5-TEST.png",
+		);
 	});
 
 	it("dashboard: past-due assignments are excluded, empty data → zeros", async () => {
