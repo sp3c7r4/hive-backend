@@ -1,16 +1,18 @@
 export { liveRouter } from "./live.routes";
 export { LiveService } from "./live.service";
-export {
-	type EgressInfoSummary,
-	type EgressState,
-	recordingFileOutput,
+export type {
+	EgressInfoSummary,
+	EgressState,
 } from "./live-egress.client";
+export { recordingStartRequest } from "./live-egress.request";
 export {
 	type LiveGuest,
 	liveGuestStatusEnum,
 	liveSessionGuests,
 	type NewLiveGuest,
 } from "./live-guest.model";
+export { LiveGuestService } from "./live-guest.service";
+export { liveJoinRouter } from "./live-join.routes";
 export {
 	isRecordingActive,
 	LiveRecordingService,

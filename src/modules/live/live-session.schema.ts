@@ -43,3 +43,29 @@ export const updateLiveSessionSchema = z.object({
 		.optional(),
 	meetingUrl: z.string().max(1000).nullish(),
 });
+
+/**
+ * @info - The guest door (spec 2026-11-29-live-guest-join). One of two shapes, never
+ * both: a room code with a passcode, or an invite token. The union is refused here so
+ * the service never has to guess which one was meant.
+ */
+export const joinLiveSessionSchema = z
+	.object({
+		code: z
+			.string()
+			.trim()
+			.regex(/^\d{8}$/, "A room code is eight digits.")
+			.optional(),
+		passcode: z.string().trim().min(4).max(32).optional(),
+		invite: z.string().trim().min(20).max(500).optional(),
+		name: z.string().trim().min(2).max(60),
+	})
+	.refine(
+		(value) => Boolean(value.invite) || Boolean(value.code && value.passcode),
+		{ message: "Enter the room code and passcode, or use an invite link." },
+	);
+
+/** @info - The lobby poll. The ticket is opaque to the client. */
+export const pollLiveJoinSchema = z.object({
+	ticket: z.string().trim().min(20).max(500),
+});

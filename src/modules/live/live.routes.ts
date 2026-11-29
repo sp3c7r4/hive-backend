@@ -60,6 +60,15 @@ liveRouter.delete("/sessions/:sessionId/recording", controller.deleteRecording);
  * and can rotate them. Routing them before the `:sessionId` PATCH keeps the paths
  * specific-first, and they carry no body, so nothing here validates one.
  */
+liveRouter.get("/sessions/:sessionId/guests", controller.listGuests);
+liveRouter.post(
+	"/sessions/:sessionId/guests/:guestId/admit",
+	controller.admitGuest,
+);
+liveRouter.post(
+	"/sessions/:sessionId/guests/:guestId/deny",
+	controller.denyGuest,
+);
 liveRouter.get("/sessions/:sessionId/join-details", controller.joinDetails);
 liveRouter.post(
 	"/sessions/:sessionId/passcode/rotate",

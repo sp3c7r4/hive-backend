@@ -1,6 +1,8 @@
+import { and, eq } from "drizzle-orm";
 import { AccessToken, TrackSource, TrackType } from "livekit-server-sdk";
 import { config } from "@/config";
 import { TTL } from "@/constants";
+import { getDb } from "@/db/postgres.db";
 import {
 	throwBadRequestError,
 	throwConflictError,
@@ -11,9 +13,11 @@ import {
 import type { IAuthData } from "@/interfaces/auth/auth.interface";
 import { CacheService } from "@/services";
 import { serviceLogger } from "@/utils";
+import { liveSessionGuests } from "./live-guest.model";
+import { LiveGuestService } from "./live-guest.service";
 import type { RecordingUrlPurpose } from "./live-recording.service";
 import { LiveRecordingService } from "./live-recording.service";
-import { getRoomServiceClient } from "./live-room.client";
+import { deleteRoom, getRoomServiceClient } from "./live-room.client";
 import type { LiveSession } from "./live-session.model";
 import type {
 	CommunitySessionScope,
@@ -55,6 +59,7 @@ export interface RemovedParticipant {
 export class LiveService {
 	private static instance: LiveService;
 	private readonly sessions = LiveSessionService.getInstance();
+	private readonly guests = LiveGuestService.getInstance();
 	private readonly recording = LiveRecordingService.getInstance();
 	private readonly log = serviceLogger("Live");
 
@@ -156,6 +161,15 @@ export class LiveService {
 		return { sessionId: updated.id, status: updated.status };
 	};
 
+	/** @info - LiveKit's own delete; a failure is logged, never thrown (D12). */
+	private closeRoom = async (roomName: string): Promise<void> => {
+		try {
+			await deleteRoom(roomName);
+		} catch (error) {
+			this.log.error(`live session: closing room ${roomName} failed`, error);
+		}
+	};
+
 	/** @info - POST /live/sessions/:sessionId/recording/start — the host records the room. */
 	startRecording = async (authData: IAuthData, sessionId: number) =>
 		this.recording.startRecording(authData, sessionId);
@@ -197,6 +211,10 @@ export class LiveService {
 		 * does (D-P3-11/12 - deliberately not cleared when the host's connection drops,
 		 * which would need LiveKit webhooks). */
 		await this.clearDenyList(roomNameForSession(session.id));
+		/* @info - Empty the room (D12). Stopping the recorder and marking the row ended do
+		 * not remove anyone: only LiveKit closing the room does. Best-effort, because a
+		 * class that has ended must end even if LiveKit cannot be reached. */
+		await this.closeRoom(roomNameForSession(session.id));
 		return { sessionId: updated.id, status: updated.status };
 	};
 
@@ -232,6 +250,36 @@ export class LiveService {
 	/** @info - POST /live/sessions/:sessionId/passcode/rotate */
 	rotatePasscode = async (authData: IAuthData, sessionId: number) =>
 		this.sessions.rotatePasscode(authData, sessionId);
+
+	/* ── The lobby (guest door, T4) ──────────────────────────────────── */
+
+	/** @info - GET /live/sessions/:sessionId/guests — moderators only. The same
+	 *  `loadForModeration` gate the in-room controls use, so a lobby view can never be
+	 *  wider than the roster it belongs to. */
+	listGuests = async (authData: IAuthData, sessionId: number) => {
+		await this.sessions.loadForLobby(authData, sessionId);
+		return this.guests.lobby(sessionId);
+	};
+
+	/** @info - POST /live/sessions/:sessionId/guests/:guestId/admit */
+	admitGuest = async (
+		authData: IAuthData,
+		sessionId: number,
+		guestId: number,
+	) => {
+		await this.sessions.loadForLobby(authData, sessionId);
+		return this.guests.admit(sessionId, guestId, Number(authData.id));
+	};
+
+	/** @info - POST /live/sessions/:sessionId/guests/:guestId/deny */
+	denyGuest = async (
+		authData: IAuthData,
+		sessionId: number,
+		guestId: number,
+	) => {
+		await this.sessions.loadForLobby(authData, sessionId);
+		return this.guests.deny(sessionId, guestId, Number(authData.id));
+	};
 
 	/** @info - POST /live/sessions/:sessionId/cancel */
 	cancelSession = async (authData: IAuthData, sessionId: number) =>
@@ -296,8 +344,21 @@ export class LiveService {
 	 * because a client can publish a microphone without declaring the source.
 	 */
 	private findParticipant = async (roomName: string, identity: string) => {
-		const participants =
-			await getRoomServiceClient().listParticipants(roomName);
+		/* @info - A room LiveKit no longer has (ended, or never created) is "not in the
+		 * room", not a server error: the deny-list write after this call is what makes a
+		 * removal stick, and it must run whether or not anyone is still connected. */
+		let participants: Awaited<
+			ReturnType<ReturnType<typeof getRoomServiceClient>["listParticipants"]>
+		>;
+		try {
+			participants = await getRoomServiceClient().listParticipants(roomName);
+		} catch (error) {
+			this.log.error(
+				`live moderation: listing ${roomName} failed, treating as empty`,
+				error,
+			);
+			return null;
+		}
 		const participant = participants.find(
 			(entry) => entry.identity === identity,
 		);
@@ -423,7 +484,32 @@ export class LiveService {
 			identity,
 			found?.participant.name || identity,
 		);
+		/* @info - A removed guest is `denied` in their own row, which is what closes the
+		 * lobby ticket as well as the room (D6): the deny list stops the token, the row
+		 * stops the poll. Both, or a removed guest would keep a working lobby screen. */
+		await this.denyGuestByIdentity(session, identity);
 		return { identity };
+	};
+
+	/** @info - `guest-<id>` is the only identity shape the door mints. Anything else
+	 *  is a student or the host and has no guest row to close. */
+	private denyGuestByIdentity = async (
+		session: LiveSession,
+		identity: string,
+	): Promise<void> => {
+		const match = /^guest-(\d+)$/.exec(identity);
+		if (!match) return;
+		const guestId = Number(match[1]);
+		if (!Number.isInteger(guestId)) return;
+		await getDb()
+			.update(liveSessionGuests)
+			.set({ status: "denied", decidedAt: new Date() })
+			.where(
+				and(
+					eq(liveSessionGuests.id, guestId),
+					eq(liveSessionGuests.sessionId, session.id),
+				),
+			);
 	};
 
 	/**

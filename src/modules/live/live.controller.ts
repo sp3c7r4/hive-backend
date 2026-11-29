@@ -14,6 +14,15 @@ const parseSessionId = (c: Context): number => {
 	return sessionId;
 };
 
+/** @info - Guest ids arrive the same way, so the same guard applies. */
+const parseGuestId = (c: Context): number => {
+	const guestId = Number(c.req.param("guestId"));
+	if (!Number.isInteger(guestId) || guestId <= 0) {
+		throwBadRequestError("Invalid guest id.");
+	}
+	return guestId;
+};
+
 /** @info - Same for a community id (standalone events). */
 const parseCommunityId = (c: Context): number => {
 	const communityId = Number(c.req.param("communityId"));
@@ -112,6 +121,35 @@ export class LiveController {
 		const result = await this.service.deleteRecording(
 			authData,
 			parseSessionId(c),
+		);
+		return sendSuccessResponse(c, result);
+	};
+
+	/** @info - GET /live/sessions/:sessionId/guests */
+	listGuests = async (c: Context) => {
+		const authData = c.get("authData");
+		const result = await this.service.listGuests(authData, parseSessionId(c));
+		return sendSuccessResponse(c, result);
+	};
+
+	/** @info - POST /live/sessions/:sessionId/guests/:guestId/admit */
+	admitGuest = async (c: Context) => {
+		const authData = c.get("authData");
+		const result = await this.service.admitGuest(
+			authData,
+			parseSessionId(c),
+			parseGuestId(c),
+		);
+		return sendSuccessResponse(c, result);
+	};
+
+	/** @info - POST /live/sessions/:sessionId/guests/:guestId/deny */
+	denyGuest = async (c: Context) => {
+		const authData = c.get("authData");
+		const result = await this.service.denyGuest(
+			authData,
+			parseSessionId(c),
+			parseGuestId(c),
 		);
 		return sendSuccessResponse(c, result);
 	};

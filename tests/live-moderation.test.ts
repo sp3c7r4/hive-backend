@@ -740,6 +740,7 @@ describe("Live sessions phase 3 (in-room moderation)", () => {
 				"kind",
 				"lesson",
 				"meetingUrl",
+				"requiresApproval",
 				/* @info - phase 5b's one new key, added here rather than loosening the assertion
 				 * to a subset match: the point of this test is that the payload grew by exactly one
 				 * nullable field and nothing else moved. */

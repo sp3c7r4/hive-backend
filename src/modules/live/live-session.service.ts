@@ -520,6 +520,18 @@ export class LiveSessionService {
 		return { session, access };
 	};
 
+	/**
+	 * @info - The lobby's gate (guest door). A moderator, and nothing else: the door
+	 * opens 15 minutes before a scheduled start (D17), which is before anyone is in the
+	 * room, so requiring `live` here would hide the queue exactly when it matters.
+	 */
+	loadForLobby = async (authData: IAuthData, sessionId: number) => {
+		const session = await this.loadById(sessionId);
+		const access = await this.resolveAccess(session, authData);
+		if (!access.canModerate) throwForbiddenError(ONLY_MODERATORS);
+		return { session, access };
+	};
+
 	/** @info - Move to live, stamping the first start time once (idempotent). */
 	markLive = async (sessionId: number): Promise<LiveSession> => {
 		const db = getDb();
