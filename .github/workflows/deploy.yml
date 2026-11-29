@@ -95,7 +95,7 @@ jobs:
         run: |
           CMD_ID=$(aws ssm send-command --targets "Key=tag:Name,Values=${INSTANCE_TAG}" \
             --document-name "AWS-RunShellScript" \
-            --parameters "{\"commands\":[\"cd /tmp && aws s3 cp s3://${S3_BUCKET}/${ARTIFACT_KEY} /tmp/release.tar.gz && tar -xzf /tmp/release.tar.gz scripts/remote-deploy.sh scripts/staging-deploy.sh && S3_BUCKET=${S3_BUCKET} ARTIFACT_KEY=${ARTIFACT_KEY} ENV_KEY=${ENV_KEY} bash ${DEPLOY_SCRIPT} > /tmp/hive-deploy.log 2>&1; echo EXIT=\$?; tail -60 /tmp/hive-deploy.log\"]}" \
+            --parameters "{\"commands\":[\"cd /tmp && aws s3 cp s3://${S3_BUCKET}/${ARTIFACT_KEY} /tmp/release.tar.gz && tar -xzf /tmp/release.tar.gz scripts/remote-deploy.sh scripts/staging-deploy.sh && S3_BUCKET=${S3_BUCKET} ARTIFACT_KEY=${ARTIFACT_KEY} ENV_KEY=${ENV_KEY} bash ${DEPLOY_SCRIPT} > /tmp/hive-deploy.log 2>&1; EXIT=\$?; echo EXIT=\$EXIT; tail -60 /tmp/hive-deploy.log; exit \$EXIT\"]}" \
             --query "Command.CommandId" --output text)
 
           echo "SSM command: $CMD_ID"
