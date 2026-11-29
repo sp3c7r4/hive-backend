@@ -1,7 +1,12 @@
 import { and, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { config } from "@/config";
 import { getDb } from "@/db/postgres.db";
-import { LessonMeetingType, NotificationType } from "@/enums";
+import {
+	EmailJobNames,
+	EmailTemplates,
+	LessonMeetingType,
+	NotificationType,
+} from "@/enums";
 import {
 	throwBadRequestError,
 	throwForbiddenError,
@@ -15,7 +20,9 @@ import {
 import { courses, lessons, modules } from "@/modules/courses/course.model";
 import { enrollments } from "@/modules/enrollments/enrollment.model";
 import { NotificationService } from "@/modules/notifications";
+import { users } from "@/modules/user/user.model";
 import { EncryptionService } from "@/services/encryption.service";
+import { EmailQueueService } from "@/services/queues/email.queue.service";
 import { serviceLogger } from "@/utils";
 import {
 	type LiveSessionRecording,
@@ -784,6 +791,167 @@ export class LiveSessionService {
 
 	/** @info - Shared session payload. `communitySlug` is what lets the room send
 	 *  participants back to their community instead of the courses dashboard. */
+	/**
+	 * @info - POST /live/sessions/:id/invites (T6).
+	 *
+	 * Two audiences, two emails, on purpose (D19): a Hive user is already logged in and
+	 * needs a dashboard link and nothing else - handing them a passcode would put a shared
+	 * secret in an inbox for no reason. An external address has no account, so it gets
+	 * everything the door asks for: the guest link, the code and the passcode.
+	 *
+	 * Every message carries the same `.ics`, built here as text, so one class does not
+	 * become two calendar entries.
+	 */
+	sendInvites = async (
+		authData: IAuthData,
+		sessionId: number,
+		input: { userIds?: number[]; emails?: string[] },
+	): Promise<{ queued: number }> => {
+		const session = await this.loadById(sessionId);
+		await this.assertCanModerate(session, authData);
+		const withSecrets = await this.ensureJoinSecrets(session);
+		const passcode = withSecrets.passcodeEncrypted
+			? EncryptionService.getInstance().decrypt(withSecrets.passcodeEncrypted)
+			: "";
+
+		const db = getDb();
+		const host = await this.hostName(withSecrets.hostId);
+		const when = withSecrets.startsAt
+			? formatStartsAt(withSecrets.startsAt)
+			: "when the host starts it";
+		const ics = this.calendarFile(withSecrets, host);
+		const joinUrl = `${config.siteUrl}/${JOIN_PATH}`;
+		const inviteUrl = `${joinUrl}#invite=${signInviteToken(
+			withSecrets.id,
+			withSecrets.passcodeVersion,
+		)}`;
+		const dashboardLink = `${config.siteUrl}/dashboard/calendar`;
+
+		const queue = EmailQueueService.getInstance();
+		const notifier = NotificationService.getInstance();
+		let queued = 0;
+
+		/* @info - Hive users: notification plus a dashboard link, never the passcode. */
+		if (input.userIds && input.userIds.length > 0) {
+			const recipients = await db
+				.select({
+					id: users.id,
+					email: users.email,
+					firstName: users.firstName,
+					lastName: users.lastName,
+				})
+				.from(users)
+				.where(inArray(users.id, input.userIds));
+			for (const recipient of recipients) {
+				void notifier.notify(
+					recipient.id,
+					NotificationType.COMMUNITY,
+					`Live class: ${withSecrets.title}`,
+					`${withSecrets.title} starts ${when}. Open your calendar to join.`,
+					{ sessionId: withSecrets.id, communityId: withSecrets.communityId },
+				);
+				await queue.add(EmailJobNames.LIVE_SESSION_INVITE, {
+					message: {
+						to: recipient.email,
+						subject: `Live class: ${withSecrets.title}`,
+						attachments: [ics],
+					},
+					template: EmailTemplates.LIVE_SESSION_INVITE as never,
+					locals: {
+						title: withSecrets.title,
+						hostName: host,
+						startsAt: when,
+						link: dashboardLink,
+						linkLabel: "Open my calendar",
+						guest: false,
+					},
+					identifier: `live-invite-${withSecrets.id}`,
+					idempotencyKey: `live-invite-${withSecrets.id}-${recipient.id}`,
+				});
+				queued += 1;
+			}
+		}
+
+		/* @info - External addresses: the door, in full. */
+		for (const email of input.emails ?? []) {
+			await queue.add(EmailJobNames.LIVE_SESSION_INVITE, {
+				message: {
+					to: email,
+					subject: `You're invited: ${withSecrets.title}`,
+					attachments: [ics],
+				},
+				template: EmailTemplates.LIVE_SESSION_INVITE as never,
+				locals: {
+					title: withSecrets.title,
+					hostName: host,
+					startsAt: when,
+					roomCode: withSecrets.roomCode,
+					passcode,
+					link: inviteUrl,
+					linkLabel: "Join the class",
+					guest: true,
+				},
+				identifier: `live-invite-${withSecrets.id}`,
+				idempotencyKey: `live-invite-${withSecrets.id}-${email.toLowerCase()}`,
+			});
+			queued += 1;
+		}
+
+		return { queued };
+	};
+
+	/** @info - RFC 5545 in the simplest correct form: UTC stamps, one event, escaped
+	 *  text. No library: a calendar file for one event is a handful of fields. */
+	private calendarFile = (
+		session: LiveSession,
+		host: string | null,
+	): { filename: string; content: string; contentType: string } => {
+		const start = session.startsAt ?? new Date();
+		const end = new Date(start.getTime() + session.durationMinutes * 60_000);
+		const stamp = (date: Date) =>
+			`${date.toISOString().replace(/[-:]/g, "").split(".")[0]}Z`;
+		/* @info - RFC 5545 wants commas, semicolons and newlines escaped. They are
+		 * replaced with spaces instead: a title is display text in a calendar entry, and
+		 * a lost comma reads better than a broken property. */
+		const asText = (value: string) =>
+			value
+				.replace(/[,;]/g, " ")
+				.replaceAll(String.fromCharCode(10), " ")
+				.replaceAll(String.fromCharCode(13), " ");
+		const content = [
+			"BEGIN:VCALENDAR",
+			"VERSION:2.0",
+			"PRODID:-//Hive//Live class//EN",
+			"BEGIN:VEVENT",
+			`UID:live-${session.id}@hive`,
+			`DTSTAMP:${stamp(new Date())}`,
+			`DTSTART:${stamp(start)}`,
+			`DTEND:${stamp(end)}`,
+			`SUMMARY:${asText(session.title)}`,
+			`DESCRIPTION:${asText(`Hive live class${host ? ` with ${host}` : ""}`)}`,
+			`LOCATION:${asText(`${config.siteUrl}/${JOIN_PATH}`)}`,
+			"END:VEVENT",
+			"END:VCALENDAR",
+		].join(String.fromCharCode(13, 10));
+		return {
+			filename: `hive-live-${session.id}.ics`,
+			content,
+			contentType: "text/calendar; charset=utf-8",
+		};
+	};
+
+	/** @info - Display name of the host, for the invite copy and the lobby. */
+	private hostName = async (hostId: number): Promise<string | null> => {
+		const db = getDb();
+		const [row] = await db
+			.select({ first: users.firstName, last: users.lastName })
+			.from(users)
+			.where(eq(users.id, hostId))
+			.limit(1);
+		if (!row) return null;
+		return [row.first, row.last].filter(Boolean).join(" ").trim() || null;
+	};
+
 	private toSessionView = (
 		session: LiveSession,
 		access: LiveSessionAccess,

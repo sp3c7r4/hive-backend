@@ -30,4 +30,6 @@ export enum EmailJobNames {
 	MEMBERSHIP_APPROVED = "membership-approved",
 	ASSIGNMENT_GRADED = "assignment-graded",
 	WITHDRAWAL_PROCESSED = "withdrawal-processed",
+	BLOG_PUBLISHED = "blog-published",
+	LIVE_SESSION_INVITE = "live-session-invite",
 }

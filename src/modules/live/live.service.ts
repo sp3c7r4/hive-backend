@@ -247,6 +247,13 @@ export class LiveService {
 	joinDetails = async (authData: IAuthData, sessionId: number) =>
 		this.sessions.joinDetails(authData, sessionId);
 
+	/** @info - POST /live/sessions/:sessionId/invites */
+	sendInvites = async (
+		authData: IAuthData,
+		sessionId: number,
+		input: { userIds?: number[]; emails?: string[] },
+	) => this.sessions.sendInvites(authData, sessionId, input);
+
 	/** @info - POST /live/sessions/:sessionId/passcode/rotate */
 	rotatePasscode = async (authData: IAuthData, sessionId: number) =>
 		this.sessions.rotatePasscode(authData, sessionId);

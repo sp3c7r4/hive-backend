@@ -69,3 +69,17 @@ export const joinLiveSessionSchema = z
 export const pollLiveJoinSchema = z.object({
 	ticket: z.string().trim().min(20).max(500),
 });
+
+/**
+ * @info - Who to invite (T6). `userIds` and `emails` may both be sent; the caps are
+ * the difference between an invitation and a mailing list.
+ */
+export const inviteGuestsSchema = z
+	.object({
+		userIds: z.array(z.number().int().positive()).max(500).optional(),
+		emails: z.array(z.string().trim().email()).max(25).optional(),
+	})
+	.refine(
+		(value) => (value.userIds?.length ?? 0) + (value.emails?.length ?? 0) > 0,
+		{ message: "Pick at least one person to invite." },
+	);

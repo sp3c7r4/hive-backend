@@ -3,6 +3,7 @@ import { JwtService, ZodEngine } from "@/services";
 import { LiveController } from "./live.controller";
 import {
 	createLiveSessionSchema,
+	inviteGuestsSchema,
 	muteParticipantSchema,
 	updateLiveSessionSchema,
 } from "./live-session.schema";
@@ -68,6 +69,11 @@ liveRouter.post(
 liveRouter.post(
 	"/sessions/:sessionId/guests/:guestId/deny",
 	controller.denyGuest,
+);
+liveRouter.post(
+	"/sessions/:sessionId/invites",
+	zod.validate.body(inviteGuestsSchema),
+	controller.sendInvites,
 );
 liveRouter.get("/sessions/:sessionId/join-details", controller.joinDetails);
 liveRouter.post(

@@ -154,6 +154,18 @@ export class LiveController {
 		return sendSuccessResponse(c, result);
 	};
 
+	/** @info - POST /live/sessions/:sessionId/invites */
+	sendInvites = async (c: Context) => {
+		const authData = c.get("authData");
+		const body = await c.req.json<{ userIds?: number[]; emails?: string[] }>();
+		const result = await this.service.sendInvites(
+			authData,
+			parseSessionId(c),
+			body,
+		);
+		return sendSuccessResponse(c, result);
+	};
+
 	/** @info - GET /live/sessions/:sessionId/join-details */
 	joinDetails = async (c: Context) => {
 		const authData = c.get("authData");
