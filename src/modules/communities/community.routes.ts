@@ -140,6 +140,18 @@ communityRouter.post(
 	zod.validate.body(bulkInviteSchema),
 	memberController.createBulkInvites,
 );
+/* @info - Specific paths before the `:inviteId` one, so "template" and "import" are never
+ * read as an invite id. */
+communityRouter.get(
+	"/:slug/invites/template",
+	requireCommunityAdmin,
+	memberController.inviteTemplate,
+);
+communityRouter.post(
+	"/:slug/invites/import",
+	requireCommunityAdmin,
+	memberController.importInvites,
+);
 communityRouter.delete(
 	"/:slug/invites/:inviteId",
 	requireCommunityAdmin,
@@ -159,11 +171,7 @@ communityRouter.post(
 
 /* @info - Declared before `/:slug/feed` and friends keep their own paths; this
  * one is only `/:slug/export`, so it does not shadow anything. */
-communityRouter.get(
-	"/:slug/export",
-	requireCommunityAdmin,
-	controller.export,
-);
+communityRouter.get("/:slug/export", requireCommunityAdmin, controller.export);
 
 /* ── Feed ──────────────────────────────────────────────────── */
 

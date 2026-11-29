@@ -10,4 +10,8 @@ export const CommunityMessages = {
 	 *         they are read together or the message lies. */
 	INVITE_CAP_REACHED:
 		"This community has reached its daily limit of 200 invitations. Try again tomorrow",
+	INVITE_FILE_MISSING: "Choose a file to import",
+	INVITE_FILE_TYPE: "Upload a .txt, .csv or .xlsx file",
+	INVITE_FILE_EMPTY: "That file has no email addresses in it",
+	INVITE_FILE_TOO_MANY: "Send at most 200 invitations at a time",
 };
