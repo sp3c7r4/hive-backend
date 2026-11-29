@@ -8,4 +8,5 @@ export enum NotificationType {
 	COMMUNITY = "community",
 	CERTIFICATE = "certificate",
 	REVIEW = "review",
+	BLOG = "blog",
 }
