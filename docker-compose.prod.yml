@@ -41,6 +41,10 @@ services:
   media-worker:
     container_name: hive-media-worker
     restart: unless-stopped
+    # @info - Opt-in, because this compose file runs from /opt/hive-db where there is no
+    # source to build from, and the box's compose plugin refuses `build` without buildx
+    # 0.17. The deploy builds the image in the code dir first, then asks for this profile.
+    profiles: ["media"]
     build:
       context: .
       dockerfile: Dockerfile.media-worker
