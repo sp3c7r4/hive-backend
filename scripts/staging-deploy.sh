@@ -44,6 +44,11 @@ runuser -u ec2-user -- bash -lc "cd /home/ec2-user/hive-backend && npm ci --omit
 
 cd /home/ec2-user/hive-backend
 
+# @info - rsync -a copies the tarball's ROOT ownership over the app dir, and this script
+# runs as root, so without this the staging apps (pm2, ec2-user) cannot create
+# logs/errors and die at boot with EACCES. remote-deploy.sh does the same.
+chown -R ec2-user:ec2-user /home/ec2-user/hive-backend
+
 # Staging migrations run against hive_staging only (env points there)
 runuser -u ec2-user -- bash -lc "cd /home/ec2-user/hive-backend && NODE_ENV=staging node ./dist/migrate.js"
 
