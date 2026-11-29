@@ -324,3 +324,29 @@ describe("PATCH /enrollments/:enrollmentId/progress/:lessonId", () => {
 		expect(rows.completed).toBe(true);
 	});
 });
+
+describe("GET /enrollments (progress)", () => {
+	const mine = async () => {
+		const res = await get(`/enrollments`, STUDENT_AUTH);
+		expect(res.status).toBe(200);
+		const body = await bodyOf(res);
+		const list = body.data.data ?? body.data;
+		return (list as any[]).find((row) => row.id === enrollmentId);
+	};
+
+	/* @info - Regression: My Courses read `enrollments.progress_percent`, which no
+	 * code writes, so a finished course showed 0%. The column stays 0 in this test on
+	 * purpose; only the lesson_progress row changes. */
+	it("reports progress from completed lessons, not the stored column", async () => {
+		await sql(
+			`DELETE FROM lesson_progress WHERE enrollment_id = ${enrollmentId}`,
+		);
+		expect((await mine()).progressPercent).toBe(0);
+
+		await sql(
+			`INSERT INTO lesson_progress (enrollment_id, lesson_id, completed) VALUES (${enrollmentId}, ${lessonId}, true)`,
+		);
+		expect((await one(`SELECT progress_percent FROM enrollments WHERE id = ${enrollmentId}`)).progress_percent).toBe(0);
+		expect((await mine()).progressPercent).toBe(100);
+	});
+});

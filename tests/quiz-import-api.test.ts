@@ -55,6 +55,7 @@ let studentToken: string;
 let fullLessonId: number;
 let emptyLessonId: number;
 let lockedAssessmentId: number;
+let openAssessmentId: number;
 
 const sql = async (statement: string) => {
 	const result = await db.execute(statement);
@@ -181,6 +182,7 @@ beforeAll(async () => {
 	fullLessonId = await mkLesson("Full quiz", "quiz");
 	emptyLessonId = await mkLesson("Empty quiz", "quiz");
 	lockedAssessmentId = await mkLesson("Locked assessment", "assessment");
+	openAssessmentId = await mkLesson("Open assessment", "assessment");
 
 	for (const text of ["Existing one", "Existing two"]) {
 		await sql(
@@ -228,6 +230,8 @@ describe("POST /quiz/lessons/:lessonId/questions/import/preview", () => {
 
 		expect(res.status).toBe(200);
 		expect(body.data.data.total).toBe(3);
+		/* @info - Regression: the noun was said twice ("3 questions questions ...") */
+		expect(body.data.message).toBe("3 questions ready to import");
 		expect(body.data.data.rows[0]).toMatchObject({
 			row: 2,
 			question: {
@@ -462,6 +466,24 @@ describe("guards", () => {
 
 		expect(res.status).toBe(404);
 		expect(body.error.message).toBe("Lesson not found");
+	});
+
+	it("imports into an assessment nobody has started, previewing first", async () => {
+		const preview = await postFile(
+			`/lessons/${openAssessmentId}/questions/import/preview`,
+			ownerToken,
+			csv(...validRows),
+		);
+		expect(preview.status).toBe(200);
+		expect(await questionCount(openAssessmentId)).toBe(0);
+
+		const res = await postFile(
+			`/lessons/${openAssessmentId}/questions/import`,
+			ownerToken,
+			csv(...validRows),
+		);
+		expect(res.status).toBe(200);
+		expect(await questionCount(openAssessmentId)).toBe(3);
 	});
 
 	it("answers 409 once the assessment has been started", async () => {

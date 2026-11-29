@@ -179,9 +179,42 @@ export class EnrollmentService {
 		return enrollment;
 	};
 
+	/**
+	 * @info - `progressPercent` is computed from lesson progress, never read from
+	 *         `enrollments.progress_percent`: no write path updates that column, so
+	 *         it stayed at its seed value and My Courses showed 0% for a finished
+	 *         course. Same rule as the student dashboard (completed / published).
+	 */
 	list = async (authData: IAuthData) => {
-		return this.enrollments.findMany(
+		const rows = (await this.enrollments.findMany(
 			eq(this.enrollments.getModel().userId as any, authData.id),
+		)) as Array<{ id: number; courseId: number; progressPercent?: number | null }>;
+		const db = getDb();
+
+		return Promise.all(
+			rows.map(async (enrollment) => {
+				const published = await db
+					.select({ id: lessons.id })
+					.from(lessons)
+					.innerJoin(modules, eq(modules.id, lessons.moduleId))
+					.where(
+						and(
+							eq(modules.courseId, enrollment.courseId),
+							ne(lessons.status, LessonStatus.DRAFT as any),
+						),
+					);
+				const publishedIds = new Set(published.map((row) => row.id));
+				const done = (await this.progress.findByEnrollment(enrollment.id)).filter(
+					(row: any) => row.completed && publishedIds.has(row.lessonId),
+				).length;
+				return {
+					...enrollment,
+					progressPercent:
+						publishedIds.size > 0
+							? Math.round((done / publishedIds.size) * 100)
+							: 0,
+				};
+			}),
 		);
 	};
 

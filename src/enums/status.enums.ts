@@ -11,5 +11,5 @@ export enum BusinessStatus {
 }
 
 export enum WorkerStatus {
-  PROCESSING = "processing"
+	PROCESSING = "processing",
 }
