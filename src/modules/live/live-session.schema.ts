@@ -19,6 +19,9 @@ export const createLiveSessionSchema = z.object({
 		.max(24 * 60)
 		.optional(),
 	meetingUrl: z.string().max(1000).nullish(),
+	/* @info - The lobby. True (the default) means strangers wait for the host; a
+	 * logged-in student never sees this flag's effect. */
+	requiresApproval: z.boolean().optional(),
 });
 
 /** @info - Mute/unmute body (phase 3). `false` is a real server-side unmute, so the

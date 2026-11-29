@@ -223,6 +223,16 @@ export class LiveService {
 		input: UpdateLiveSessionInput,
 	) => this.sessions.updateSession(authData, sessionId, input);
 
+	/* ── The guest door (spec 2026-11-29-live-guest-join) ─────────────── */
+
+	/** @info - GET /live/sessions/:sessionId/join-details */
+	joinDetails = async (authData: IAuthData, sessionId: number) =>
+		this.sessions.joinDetails(authData, sessionId);
+
+	/** @info - POST /live/sessions/:sessionId/passcode/rotate */
+	rotatePasscode = async (authData: IAuthData, sessionId: number) =>
+		this.sessions.rotatePasscode(authData, sessionId);
+
 	/** @info - POST /live/sessions/:sessionId/cancel */
 	cancelSession = async (authData: IAuthData, sessionId: number) =>
 		this.sessions.cancelSession(authData, sessionId);

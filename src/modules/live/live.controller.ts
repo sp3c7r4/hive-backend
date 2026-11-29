@@ -116,6 +116,23 @@ export class LiveController {
 		return sendSuccessResponse(c, result);
 	};
 
+	/** @info - GET /live/sessions/:sessionId/join-details */
+	joinDetails = async (c: Context) => {
+		const authData = c.get("authData");
+		const result = await this.service.joinDetails(authData, parseSessionId(c));
+		return sendSuccessResponse(c, result);
+	};
+
+	/** @info - POST /live/sessions/:sessionId/passcode/rotate */
+	rotatePasscode = async (c: Context) => {
+		const authData = c.get("authData");
+		const result = await this.service.rotatePasscode(
+			authData,
+			parseSessionId(c),
+		);
+		return sendSuccessResponse(c, result);
+	};
+
 	/** @info - GET /live/communities/:communityId/sessions?scope=upcoming|past */
 	listCommunitySessions = async (c: Context) => {
 		const authData = c.get("authData");

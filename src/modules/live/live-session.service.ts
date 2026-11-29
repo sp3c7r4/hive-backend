@@ -15,6 +15,7 @@ import {
 import { courses, lessons, modules } from "@/modules/courses/course.model";
 import { enrollments } from "@/modules/enrollments/enrollment.model";
 import { NotificationService } from "@/modules/notifications";
+import { EncryptionService } from "@/services/encryption.service";
 import { serviceLogger } from "@/utils";
 import {
 	type LiveSessionRecording,
@@ -25,6 +26,7 @@ import {
 	liveSessions,
 	type NewLiveSession,
 } from "./live-session.model";
+import { signInviteToken } from "./live-ticket";
 
 const SESSION_NOT_FOUND = "Session not found.";
 const SESSION_ENDED = "This session has ended.";
@@ -46,6 +48,10 @@ const ONLY_MODERATORS =
 const NOT_LIVE = "This session has not started yet.";
 const NEEDS_LINK = "An external session needs a meeting link.";
 const NO_LINK_ON_HIVE_ROOM = "A Hive room session has no meeting link.";
+/* @info - The guest door's window (spec 2026-11-29-live-guest-join, D17). The single
+ * refusal message the public door answers with lives with the door itself, so it can
+ * never be reused somewhere that leaks the difference. */
+const JOIN_WINDOW_MINUTES = 15;
 const LESSON_OWNED_FIELDS =
 	"This session belongs to a lesson - edit its title or description from the course.";
 const BAD_SCOPE = "scope must be upcoming or past.";
@@ -108,9 +114,25 @@ export interface UpdateLiveSessionInput {
 	startsAt?: string | Date | null;
 	durationMinutes?: number;
 	meetingUrl?: string | null;
+	requiresApproval?: boolean;
 }
 
 export type CommunitySessionScope = "upcoming" | "past";
+
+/** @info - Where the public join page lives. One constant, so the link the host copies
+ *  and the page the guest lands on cannot drift. */
+export const JOIN_PATH = "join";
+
+/** @info - What the host shares (D4). The passcode is deliberately in clear: only a
+ *  moderator can read this, and it exists to be re-shared. */
+export interface JoinDetails {
+	roomCode: string;
+	passcode: string;
+	joinUrl: string;
+	inviteUrl: string;
+	requiresApproval: boolean;
+	passcodeVersion: number;
+}
 
 /** @info - The session payload the API returns (room page, community live list). */
 export interface LiveSessionView {
@@ -130,6 +152,8 @@ export interface LiveSessionView {
 	canModerate: boolean;
 	canJoin: boolean;
 	lesson: { id: number; title: string } | null;
+	/** @info - The guest door, host-facing only: whether strangers wait in a lobby. */
+	requiresApproval: boolean;
 	/** @info - What this session's recording is, as a state (5b): `null` when there is nothing
 	 *  to watch, and never a URL - the playback URL is minted per request. */
 	recording: LiveSessionRecording | null;
@@ -296,6 +320,138 @@ export class LiveSessionService {
 			);
 		}
 		return access;
+	};
+
+	/* ── The guest door (spec 2026-11-29-live-guest-join) ─────────────── */
+
+	/** @info - 6 characters from an alphabet without look-alikes, so a passcode read
+	 *  aloud on a call cannot be mistyped. */
+	private newPasscode = (): string => {
+		const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+		let out = "";
+		for (let i = 0; i < 6; i += 1) {
+			out += alphabet[Math.floor(Math.random() * alphabet.length)];
+		}
+		return out;
+	};
+
+	/** @info - 8 digits: long enough that guessing needs 10^8 attempts against a
+	 *  rate-limited door, short enough to read out. */
+	private newRoomCode = (): string =>
+		String(Math.floor(10_000_000 + Math.random() * 90_000_000));
+
+	/**
+	 * @info - Secrets are created lazily on the first host read, not at create time:
+	 * every session that existed before migration 0044 gains them the moment a host
+	 * opens the join details, and no backfill script is needed. The unique index on
+	 * `room_code` is the only real check - the retry loop is there because two
+	 * schedulers drawing the same code is a 1-in-10^8 event that must not 500.
+	 */
+	private ensureJoinSecrets = async (
+		session: LiveSession,
+	): Promise<LiveSession> => {
+		if (session.roomCode && session.passcodeEncrypted) return session;
+		const db = getDb();
+		const encryption = EncryptionService.getInstance();
+		for (let attempt = 0; attempt < 5; attempt += 1) {
+			const patch: Partial<NewLiveSession> = {};
+			if (!session.roomCode) patch.roomCode = this.newRoomCode();
+			if (!session.passcodeEncrypted) {
+				patch.passcodeEncrypted = encryption.encrypt(this.newPasscode());
+			}
+			try {
+				const [updated] = await db
+					.update(liveSessions)
+					.set(patch)
+					.where(eq(liveSessions.id, session.id))
+					.returning();
+				if (updated) return updated;
+			} catch (error) {
+				/* @info - 23505 is the room_code unique index. Any other failure is a real
+				 * one and must not be swallowed by the retry. */
+				const code = (error as { cause?: { code?: string } })?.cause?.code;
+				if (code !== "23505") throw error;
+			}
+		}
+		/* @info - Unreachable in practice. Returned, not just called, because a call to a
+		 * never-returning helper does not end the function for the type checker. */
+		return throwBadRequestError("Could not create a room code. Try again.");
+	};
+
+	/**
+	 * @info - GET /live/sessions/:id/join-details. Host or moderator only. The passcode
+	 * leaves the server in clear on purpose (D4: the host has to be able to re-share
+	 * it), and only to someone who may already moderate the room.
+	 */
+	joinDetails = async (
+		authData: IAuthData,
+		sessionId: number,
+	): Promise<JoinDetails> => {
+		const session = await this.ensureJoinSecrets(
+			await this.loadById(sessionId),
+		);
+		await this.assertCanModerate(session, authData);
+		const passcode = session.passcodeEncrypted
+			? EncryptionService.getInstance().decrypt(session.passcodeEncrypted)
+			: "";
+		const joinUrl = `${config.siteUrl}/${JOIN_PATH}`;
+		return {
+			roomCode: session.roomCode ?? "",
+			passcode,
+			joinUrl,
+			/* @info - The token rides in the fragment, so it never reaches a server log or
+			 * a referrer; the page reads it in the browser. */
+			inviteUrl: `${joinUrl}#invite=${signInviteToken(session.id, session.passcodeVersion)}`,
+			requiresApproval: session.requiresApproval,
+			passcodeVersion: session.passcodeVersion,
+		};
+	};
+
+	/**
+	 * @info - POST /live/sessions/:id/passcode/rotate. One statement changes the cipher
+	 * and the version together, so an invite token signed a second earlier can never be
+	 * valid against the new passcode: the version is what closes every older link at
+	 * once, without storing the links.
+	 */
+	rotatePasscode = async (
+		authData: IAuthData,
+		sessionId: number,
+	): Promise<JoinDetails> => {
+		const current = await this.ensureJoinSecrets(
+			await this.loadById(sessionId),
+		);
+		await this.assertCanModerate(current, authData);
+		const db = getDb();
+		const [updated] = await db
+			.update(liveSessions)
+			.set({
+				passcodeEncrypted: EncryptionService.getInstance().encrypt(
+					this.newPasscode(),
+				),
+				passcodeVersion: current.passcodeVersion + 1,
+			})
+			.where(eq(liveSessions.id, current.id))
+			.returning();
+		if (!updated) return throwNotFoundError(SESSION_NOT_FOUND);
+		return this.joinDetails(authData, updated.id);
+	};
+
+	/**
+	 * @info - The door window (D17): opens 15 minutes before the start and closes when
+	 * the session ends or is cancelled. A session with no start time opens only once the
+	 * host has gone live, because otherwise there is nothing to count back from.
+	 */
+	doorWindow = (
+		session: LiveSession,
+	): { open: boolean; opensAt: Date | null } => {
+		if (isFinished(session.status)) return { open: false, opensAt: null };
+		if (!session.startsAt) {
+			return { open: session.status === "live", opensAt: null };
+		}
+		const opensAt = new Date(
+			session.startsAt.getTime() - JOIN_WINDOW_MINUTES * 60_000,
+		);
+		return { open: Date.now() >= opensAt.getTime(), opensAt };
 	};
 
 	/* ── Gates used by the live endpoints ────────────────────────────── */
@@ -639,6 +795,7 @@ export class LiveSessionService {
 		canJoin: access.canJoin && (!isFinished(session.status) || access.isHost),
 		lesson,
 		recording: recordingSummaryFor(session, access),
+		requiresApproval: session.requiresApproval,
 	});
 
 	/**
@@ -777,6 +934,9 @@ export class LiveSessionService {
 				input.meetingUrl,
 				session.meetingUrl,
 			);
+		}
+		if (input.requiresApproval !== undefined) {
+			set.requiresApproval = input.requiresApproval;
 		}
 		if (input.startsAt !== undefined) {
 			const startsAt = this.normalizeStartsAt(input.startsAt);

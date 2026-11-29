@@ -153,6 +153,8 @@ export const config = {
 		apiKey: env.LIVEKIT_API_KEY,
 		apiSecret: env.LIVEKIT_API_SECRET,
 		roomPrefix: env.LIVEKIT_ROOM_PREFIX,
+		/* @info - Dedicated to the guest door; see EnvSchema. */
+		ticketSecret: env.LIVE_TICKET_SECRET,
 	},
 
 	env: env.NODE_ENV,

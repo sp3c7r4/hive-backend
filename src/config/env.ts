@@ -125,6 +125,10 @@ const EnvSchema = z.object({
 	LIVEKIT_API_KEY: z.string().default("devkey"),
 	LIVEKIT_API_SECRET: z.string().default("secret"),
 	LIVEKIT_ROOM_PREFIX: z.string().default(""),
+	/* @info - Signs the guest door's invite tokens and lobby tickets. Deliberately
+	 * its own key, not ENCRYPTION_KEY: rotating one must not open the other's
+	 * secrets, and a short-lived ticket has a different blast radius. */
+	LIVE_TICKET_SECRET: z.string().min(32),
 });
 
 export type EnvType = z.infer<typeof EnvSchema>;

@@ -55,6 +55,18 @@ liveRouter.get("/sessions/:sessionId/recording/url", controller.recordingUrl);
 liveRouter.delete("/sessions/:sessionId/recording", controller.deleteRecording);
 
 /**
+ * @info - The guest door (spec 2026-11-29-live-guest-join). Both routes are JWT and
+ * `assertCanModerate` inside the service: the host reads its own secrets to share them
+ * and can rotate them. Routing them before the `:sessionId` PATCH keeps the paths
+ * specific-first, and they carry no body, so nothing here validates one.
+ */
+liveRouter.get("/sessions/:sessionId/join-details", controller.joinDetails);
+liveRouter.post(
+	"/sessions/:sessionId/passcode/rotate",
+	controller.rotatePasscode,
+);
+
+/**
  * @info - Standalone community events (phase 2). Authorization lives in the service
  * because a community owner/admin schedules these and need not be an instructor, so
  * `requireInstructor` deliberately does not apply here.

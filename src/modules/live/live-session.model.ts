@@ -1,4 +1,5 @@
 import {
+	boolean,
 	index,
 	integer,
 	pgEnum,
@@ -73,6 +74,14 @@ export const liveSessions = pgTable(
 			withTimezone: true,
 		}),
 		recordingError: text("recording_error"),
+		/* @info - The guest door (spec 2026-11-29-live-guest-join). `roomCode` and the
+		 * encrypted passcode are created lazily on the host's first read, so a session
+		 * that predates migration 0044 needs no backfill. `passcodeVersion` is signed into
+		 * every invite token, which is how a rotation closes every older link at once. */
+		roomCode: varchar("room_code", { length: 8 }),
+		passcodeEncrypted: varchar("passcode_encrypted", { length: 255 }),
+		passcodeVersion: integer("passcode_version").default(1).notNull(),
+		requiresApproval: boolean("requires_approval").default(true).notNull(),
 		...timestamps,
 		...softDelete,
 	},

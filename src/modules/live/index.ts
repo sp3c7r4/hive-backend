@@ -6,6 +6,12 @@ export {
 	recordingFileOutput,
 } from "./live-egress.client";
 export {
+	type LiveGuest,
+	liveGuestStatusEnum,
+	liveSessionGuests,
+	type NewLiveGuest,
+} from "./live-guest.model";
+export {
 	isRecordingActive,
 	LiveRecordingService,
 	recordingCapMinutes,
