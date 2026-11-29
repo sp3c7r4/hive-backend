@@ -1,4 +1,5 @@
 import type { Context } from "hono";
+import { StatusCodes } from "http-status-codes";
 import { sendSuccessResponse } from "@/helpers";
 import { throwBadRequestError } from "@/helpers/errors/throw-errors";
 import { LiveService } from "./live.service";
@@ -204,7 +205,7 @@ export class LiveController {
 			parseCommunityId(c),
 			body,
 		);
-		return sendSuccessResponse(c, result);
+		return sendSuccessResponse(c, result, StatusCodes.CREATED);
 	};
 
 	/** @info - PATCH /live/sessions/:sessionId */

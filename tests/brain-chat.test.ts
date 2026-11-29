@@ -76,6 +76,7 @@ const ask = async (body: unknown, token: string) =>
 const fakeStream = (options?: {
 	tool?: { name: string; output?: unknown };
 	text?: string;
+	gapText?: string[];
 }) =>
 	(async function* () {
 		if (options?.tool) {
@@ -85,6 +86,14 @@ const fakeStream = (options?: {
 				toolName: options.tool.name,
 				output: options.tool.output,
 			};
+		}
+		if (options?.gapText) {
+			yield { type: "text-delta", text: options.gapText[0] ?? "" };
+			yield { type: "tool-call", toolName: "get_briefing" };
+			yield { type: "tool-result", toolName: "get_briefing", output: {} };
+			for (const text of options.gapText.slice(1))
+				yield { type: "text-delta", text };
+			return;
 		}
 		yield {
 			type: "text-delta",
@@ -256,6 +265,40 @@ describe("Brain: the stream", () => {
 		);
 		expect(rows[0].question).toBe("How is course A doing?");
 		expect(Array.isArray(rows[0].tools_used)).toBe(true);
+	});
+
+	it("starts a new paragraph when the model talks again after a tool", async () => {
+		/* @info - The model opens its second turn with no leading space, so gluing
+		 * the deltas printed "...settling in?Anything else?" on screen and in the
+		 * log. The gap is the server's, not the model's. */
+		const { BrainService } = await import("@/modules/brain/brain.service");
+		BrainService.getInstance().streamer = () => ({
+			fullStream: fakeStream({
+				gapText: ["Nothing to show.", "Anything else?"],
+			}),
+		});
+
+		const res = await ask(
+			{ question: "Is there a gap between the turns?" },
+			token(INSTRUCTOR_A),
+		);
+		expect(res.status).toBe(200);
+
+		const text = await res.text();
+		const frames = text
+			.split("\n\n")
+			.filter((frame) => frame.startsWith("data:"))
+			.map((frame) => JSON.parse(frame.slice(5)) as { type: string });
+
+		expect(frames.filter((frame) => frame.type === "text")).toEqual([
+			{ type: "text", delta: "Nothing to show." },
+			{ type: "text", delta: "\n\nAnything else?" },
+		]);
+
+		const rows = await sql(
+			`SELECT answer FROM ai_brain_logs WHERE question = 'Is there a gap between the turns?'`,
+		);
+		expect(rows[0].answer).toBe("Nothing to show.\n\nAnything else?");
 	});
 });
 

@@ -101,7 +101,7 @@ export class BrainService {
 	/**
 	 * @info - The one place the ownership rule is stated for this endpoint: the
 	 * course must be the instructor's own and not deleted. A courseId that fails
-	 * is a 403, never a 404 — the frontend reads 404 as "Brain is not switched on".
+	 * is a 403, never a 404, because the frontend reads 404 as "Brain is not switched on".
 	 */
 	assertCourse = async (instructorId: number, courseId?: number) => {
 		if (!courseId) return;
@@ -169,6 +169,10 @@ export class BrainService {
 		const tools = brainTools(scope) as unknown as ToolSet;
 		const toolsUsed: string[] = [];
 		let answer = "";
+		/* @info - text after a tool result is a new turn of the answer, and the
+		 * model starts it without a leading space, so gluing the deltas printed
+		 * "...settling in?Anything else?" in both the stream and the log. */
+		let newParagraph = false;
 
 		const system =
 			input.mode === "draft"
@@ -193,12 +197,15 @@ export class BrainService {
 
 			for await (const part of result.fullStream) {
 				if (part.type === "text-delta") {
-					answer += part.text ?? "";
-					await emit({ type: "text", delta: part.text ?? "" });
+					const gap = newParagraph && answer.length > 0 ? "\n\n" : "";
+					newParagraph = false;
+					answer += gap + (part.text ?? "");
+					await emit({ type: "text", delta: gap + (part.text ?? "") });
 					continue;
 				}
 				if (part.type === "tool-call") {
 					toolsUsed.push(part.toolName ?? "");
+					newParagraph = true;
 					await emit({
 						type: "step",
 						label: TOOL_STEPS[part.toolName ?? ""] ?? "Checking that",
@@ -206,6 +213,7 @@ export class BrainService {
 					continue;
 				}
 				if (part.type === "tool-result") {
+					newParagraph = true;
 					/* @info - The block comes from the query result the server built,
 					 * so a name, score, amount or link in it is never the model's. */
 					const output = part.output as
