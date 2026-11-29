@@ -20,7 +20,8 @@
     "biome:lint": "npx biome lint --write",
     "biome:format": "npx biome check --write",
     "check:circular": "madge --circular --extensions ts --ts-config tsconfig.json ./src",
-    "prepare": "husky"
+    "prepare": "husky",
+    "seed:blog": "node --import tsx scripts/seed-blog-post.ts"
   },
   "dependencies": {
     "@ai-sdk/deepseek": "^3.0.39",
@@ -56,6 +57,7 @@
     "nodemailer": "^9.0.0",
     "pg": "^8.0.0",
     "puppeteer": "^25.4.0",
+    "sanitize-html": "^2.18.2",
     "sharp": "^0.35.5",
     "tsx": "^4.23.0",
     "unpdf": "^1.8.1",
@@ -74,6 +76,7 @@
     "@types/node": "^24.0.0",
     "@types/nodemailer": "^6.4.0",
     "@types/pg": "^8.0.0",
+    "@types/sanitize-html": "^2.16.2",
     "@types/ws": "^8.18.1",
     "drizzle-kit": "^0.31.0",
     "husky": "^9.0.0",

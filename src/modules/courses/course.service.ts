@@ -19,6 +19,7 @@ import {
 	throwNotFoundError,
 } from "@/helpers/errors/throw-errors";
 import { isGoogleDriveLink } from "@/helpers/google-drive.helper";
+import { sanitizeRichText } from "@/helpers/sanitize-html.helper";
 import type { IAuthData } from "@/interfaces/auth/auth.interface";
 import {
 	type LeaderboardModule,
@@ -1213,6 +1214,11 @@ export class CourseService {
 		await this.assertOwnedModuleCourse(mod as any, authData);
 		this.assertDriveLink(data.type, data.driveUrl);
 		const { lessonData, meeting } = splitLessonMeeting(data);
+		/* @info - Lesson text is also assignment instructions, and both render as HTML. The
+		 * controller passes the raw body, so the schema transform never runs. */
+		if (typeof lessonData.description === "string") {
+			lessonData.description = sanitizeRichText(lessonData.description);
+		}
 		const lesson = await this.lessonsRepo.create({
 			...lessonData,
 			moduleId,
@@ -1325,6 +1331,9 @@ export class CourseService {
 		const { lessonData, meeting } = splitLessonMeeting(
 			this.pickEditable(data, CourseService.LESSON_EDITABLE) as any,
 		);
+		if (typeof lessonData.description === "string") {
+			lessonData.description = sanitizeRichText(lessonData.description);
+		}
 		/* @info - One direction only. Turning a practice lesson into a one-attempt
 		 * assessment after students have answered would grade their practice run as
 		 * the single attempt, so it is refused. The way back is always allowed: it

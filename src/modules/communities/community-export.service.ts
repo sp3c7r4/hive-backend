@@ -20,7 +20,7 @@ export const CommunityExportMessages = {
 };
 
 /** @info - A cell starting with these is a formula to Excel and Sheets. */
-const FORMULA_START = /^[=+\-@]/;
+const FORMULA_START = /^[=+\-@\t\r]/;
 
 /**
  * @info - Two rules, both learned the hard way with exports:

@@ -2,6 +2,7 @@ import { and, count, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { RelationalRepository } from "@/bases";
 import { getDb } from "@/db/postgres.db";
 import { withPresignedUrl, withTransaction } from "@/helpers";
+import { sanitizeRichText } from "@/helpers/sanitize-html.helper";
 import {
 	throwBadRequestError,
 	throwForbiddenError,
@@ -59,6 +60,15 @@ export class CommunityService {
 		this.paginationService = new PaginationService(communities);
 	}
 
+	/* @info - The community description is rendered as HTML (community/RichTextView) and the
+	 * controllers pass the raw JSON body, so it is cleaned here, where it is written. */
+	private _cleanDescription = (
+		description: string | null | undefined,
+	): string | null | undefined =>
+		typeof description === "string"
+			? sanitizeRichText(description)
+			: description;
+
 	create = async (authData: IAuthData, data: NewCommunity) => {
 		const db = getDb();
 		const slug = await this._uniqueSlug(data.name, authData.id);
@@ -72,6 +82,7 @@ export class CommunityService {
 
 			const community = await communityRepo.create({
 				...data,
+				description: this._cleanDescription(data.description),
 				slug,
 				ownerId: authData.id,
 				memberCount: 1,
@@ -283,7 +294,10 @@ export class CommunityService {
 		const community = await this.repo.findById(id);
 		if (!community) throwNotFoundError(CommunityMessages.NOT_FOUND);
 		this.assertOwnerOrAdmin(community as any, authData);
-		const updated = await this.repo.update(id, data as any);
+		const updated = await this.repo.update(id, {
+			...data,
+			description: this._cleanDescription(data.description),
+		} as any);
 		if (!updated) throwNotFoundError(CommunityMessages.NOT_FOUND);
 
 		/* @info - The community chat is named after the community: keep it in step

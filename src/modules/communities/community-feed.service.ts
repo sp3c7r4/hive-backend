@@ -1,6 +1,10 @@
 import { eq, and, desc, isNull, sql, inArray } from "drizzle-orm";
 import { config } from "@/config";
 import { throwNotFoundError, throwBadRequestError } from "@/helpers/errors/throw-errors";
+import {
+	hasVisibleContent,
+	sanitizeRichText,
+} from "@/helpers/sanitize-html.helper";
 import { withPresignedUrl } from "@/helpers/storage.helper";
 import { getDb } from "@/db/postgres.db";
 import { PaginationService } from "@/services/pagination.service";
@@ -17,6 +21,7 @@ import { users } from "@/modules/user/user.model";
 import { user_roles } from "@/modules/user/user-role.model";
 import { NotificationService } from "@/modules/notifications";
 import { NotificationType } from "@/enums";
+import { CommunityMessages } from "./community.message";
 
 const POSTS_PER_PAGE = 20;
 const COMMENTS_PER_PAGE = 50;
@@ -217,17 +222,34 @@ export class CommunityFeedService {
 		};
 	};
 
+	/* @info - The route's Zod schema never sees this value: the controller reads the raw
+	 * JSON body. Cleaning here is the only guard between a crafted request and the column. */
+	private _cleanPostContent = (content: string): string => {
+		const cleaned = sanitizeRichText(content ?? "");
+		if (!hasVisibleContent(cleaned))
+			throwBadRequestError(CommunityMessages.POST_EMPTY);
+		return cleaned;
+	};
+
+	private _cleanCommentContent = (content: string): string => {
+		const cleaned = sanitizeRichText(content ?? "");
+		if (!hasVisibleContent(cleaned))
+			throwBadRequestError(CommunityMessages.COMMENT_EMPTY);
+		return cleaned;
+	};
+
 	createPost = async (authData: IAuthData, slug: string, data: Record<string, any>) => {
 		const community = await this._resolveCommunity(slug);
 		const db = getDb();
 		const userId = Number(authData.id);
+		const content = this._cleanPostContent(data.content);
 
 		const [post] = await db
 			.insert(communityPosts)
 			.values({
 				communityId: community.id,
 				authorId: userId,
-				content: data.content,
+				content,
 				isAnnouncement: data.isAnnouncement ?? false,
 			} as any)
 			.returning();
@@ -350,7 +372,8 @@ export class CommunityFeedService {
 		}
 
 		const updates: Record<string, any> = {};
-		if (data.content !== undefined) updates.content = data.content;
+		if (data.content !== undefined)
+			updates.content = this._cleanPostContent(data.content);
 		if (data.isPinned !== undefined) updates.isPinned = data.isPinned;
 		if (data.isAnnouncement !== undefined) updates.isAnnouncement = data.isAnnouncement;
 
@@ -530,6 +553,7 @@ export class CommunityFeedService {
 	) => {
 		const db = getDb();
 		const userId = Number(authData.id);
+		const content = this._cleanCommentContent(data.content);
 
 		const [post] = await db
 			.select({ id: communityPosts.id, authorId: communityPosts.authorId })
@@ -573,7 +597,7 @@ export class CommunityFeedService {
 				postId,
 				authorId: userId,
 				parentId: data.parentId ?? null,
-				content: data.content,
+				content,
 				isInstructorReply: !!roleRow,
 			} as any)
 			.returning();
@@ -591,7 +615,7 @@ export class CommunityFeedService {
 				Number(post!.authorId),
 				NotificationType.COMMUNITY,
 				"New comment on your post",
-				`${data.content.slice(0, 80)}${data.content.length > 80 ? "…" : ""}`,
+				`${content.slice(0, 80)}${content.length > 80 ? "…" : ""}`,
 				{ postId, commentId: (comment as any).id },
 			);
 		}
@@ -658,7 +682,7 @@ export class CommunityFeedService {
 
 		const [updated] = await db
 			.update(communityPostComments)
-			.set({ content: data.content })
+			.set({ content: this._cleanCommentContent(data.content) })
 			.where(eq(communityPostComments.id, commentId))
 			.returning();
 
