@@ -11,4 +11,8 @@ export const ParentMessages = {
 	PASSWORD_RESET: "Password updated.",
 	UNLOCKED: "Sign-in attempts cleared.",
 	PROFILE_INCOMPLETE: "Add your date of birth to continue.",
+	/* @info - At 18 the student owns the account: a guardian can still read until the student
+	 * removes the link, but never touch the credentials again. */
+	CHILD_IS_ADULT:
+		"This account belongs to an adult now. Ask them to reset their own password.",
 } as const;

@@ -32,6 +32,9 @@ export const users = pgTable(TableNames.USERS, {
 		.notNull(),
 	/** @info - Forces a password change after a guardian sets or resets it. */
 	mustChangePassword: boolean("must_change_password").default(false).notNull(),
+	/** @info - When the student was told they now control the account. Set once by the login
+	 *         check, so an 18th birthday is announced once and not on every session. */
+	adulthoodNotifiedAt: timestamp("adulthood_notified_at"),
 	passwordHash: varchar("password_hash", { length: 255 }),
 	avatarUrl: varchar("avatar_url", { length: 500 }),
 	bio: text("bio"),

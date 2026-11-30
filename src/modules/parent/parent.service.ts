@@ -1,7 +1,7 @@
 import { and, desc, eq, inArray, max, ne, sql } from "drizzle-orm";
 import { TTL } from "@/constants/ttl.constant";
 import { getDb } from "@/db/postgres.db";
-import { ageInYears } from "@/helpers/audience.helper";
+import { ageInYears, isAdult } from "@/helpers/audience.helper";
 import {
 	throwConflictError,
 	throwForbiddenError,
@@ -179,6 +179,7 @@ export class ParentService {
 		password: string,
 	) => {
 		const link = await this.requireLiveLink(parentId, linkId);
+		await this.assertChildIsMinor(link.studentId);
 		const passwordHash = await this.encryption.hash(password);
 
 		await getDb()
@@ -196,8 +197,25 @@ export class ParentService {
 		});
 	};
 
+	/**
+	 * @info - The 18th birthday ends a guardian's control of the credentials, not their read. A
+	 *  link stays active until the student removes it, but reset and unlock stop here.
+	 */
+	private assertChildIsMinor = async (studentId: number) => {
+		const [child] = await getDb()
+			.select({ dateOfBirth: users.dateOfBirth })
+			.from(users)
+			.where(eq(users.id, studentId))
+			.limit(1);
+		if (!child) return throwNotFoundError(ParentMessages.LINK_NOT_FOUND);
+		if (isAdult(child.dateOfBirth)) {
+			return throwForbiddenError(ParentMessages.CHILD_IS_ADULT);
+		}
+	};
+
 	unlockChild = async (parentId: number, linkId: number) => {
 		const link = await this.requireLiveLink(parentId, linkId);
+		await this.assertChildIsMinor(link.studentId);
 		const [child] = await getDb()
 			.select({ username: users.username })
 			.from(users)
@@ -236,6 +254,7 @@ export class ParentService {
 				lastName: users.lastName,
 				username: users.username,
 				avatarUrl: users.avatarUrl,
+				dateOfBirth: users.dateOfBirth,
 			})
 			.from(users)
 			.where(inArray(users.id, childIds));
@@ -255,6 +274,9 @@ export class ParentService {
 					isPrimary: link.isPrimary,
 					consentMethod: link.consentMethod,
 					consentGivenAt: link.consentGivenAt,
+					/* @info - The UI hides Reset and Unlock for an adult; the server refuses them
+					 * anyway, so this only spares the guardian a pointless 403. */
+					isAdult: child ? isAdult(child.dateOfBirth) : false,
 				};
 			}),
 		};

@@ -43,12 +43,27 @@ export const isMinor = (dateOfBirth: string | Date | null): boolean => {
 	return age !== null && age < 18;
 };
 
+/** @info - True when the user is 18 or over. An unknown date is never an adult. */
+export const isAdult = (dateOfBirth: string | Date | null): boolean => {
+	const age = ageInYears(dateOfBirth);
+	return age !== null && age >= 18;
+};
+
+/**
+ * @info - "Managed" ends at 18: a guardian-created account stops being a child's account the
+ * moment its owner is an adult, even though the column still says managed. Trusting the column
+ * alone would keep forwarding a grown student's mail and keep resetting their password.
+ */
 export const isManagedChild = (user: {
 	accountType?: string | null;
 	dateOfBirth?: string | Date | null;
-}) =>
-	user.accountType === "managed" ||
-	(user.dateOfBirth ? isMinor(user.dateOfBirth) : false);
+}) => {
+	if (user.accountType !== "managed") return false;
+	/* @info - A managed account always has a date of birth (the create flow requires one), so a
+	 * missing date is a data fault; treating it as managed keeps the stricter behaviour. */
+	if (!user.dateOfBirth) return true;
+	return !isAdult(user.dateOfBirth);
+};
 
 /** @info - Primary guardian's address for a child, or null when there is none. */
 export const primaryGuardianEmail = async (

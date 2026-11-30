@@ -4,6 +4,7 @@ import { config } from "@/config";
 import { TTL } from "@/constants";
 import { EmailJobNames } from "@/enums";
 import { AuthLoginTypes, JwtAction } from "@/enums/auth/auth.enums";
+import { NotificationType } from "@/enums/notification/notification.enum";
 import {
 	generateAuthenticatedData,
 	generateAuthId,
@@ -17,9 +18,11 @@ import {
 	throwUnauthorizedError,
 	withPresignedUrl,
 } from "@/helpers";
+import { isAdult } from "@/helpers/audience.helper";
 import type { IAuthData } from "@/interfaces";
 import { userCredentials } from "@/models/user.credential.model";
 import { instructorProfiles } from "@/modules/instructor/instructor.model";
+import { NotificationService } from "@/modules/notifications/notification.service";
 import { parentProfiles } from "@/modules/parent/parent.model";
 import { studentProfiles } from "@/modules/student/student.model";
 import { SessionRegistryService } from "@/modules/user/session-registry.service";
@@ -285,6 +288,11 @@ export class AuthService {
 			lastLoginAt: new Date(),
 		} as any);
 
+		/* @info - The 18th birthday handover (spec "Turning 18"): the notice is delivered on the
+		 *  first login after the birthday, once, because there is no scheduled job for it yet and
+		 *  the column is the record that it happened. Fire-and-forget, like every notification. */
+		await this.announceAdulthood(userAny).catch(() => {});
+
 		const authenticatedUser = generateAuthenticatedData(sanitized);
 		const tokens = await generateAuthTokens(authId, primaryRole);
 
@@ -313,6 +321,32 @@ export class AuthService {
 			),
 			...tokens,
 		};
+	};
+
+	/**
+	 * @info - Runs once per account. `adulthood_notified_at` is the guard and the record, so a
+	 *  second login finds it set and stays quiet. A managed account also stops being managed
+	 *  here: the flag is cleared so nothing downstream reads it as a child's account again.
+	 */
+	private announceAdulthood = async (user: any) => {
+		if (!user?.dateOfBirth) return;
+		if (!isAdult(user.dateOfBirth)) return;
+		if (user.adulthoodNotifiedAt) return;
+
+		await this.userRepo.update(user.id, {
+			adulthoodNotifiedAt: new Date(),
+			/* @info - A guardian-created account becomes an ordinary account at 18. */
+			accountType: "standard",
+			mustChangePassword: false,
+		} as any);
+
+		void NotificationService.getInstance().notify(
+			user.id,
+			NotificationType.SYSTEM,
+			"Your Hive account is yours",
+			"You are 18 now, so you control this account. You can remove a linked parent in Settings, and set your own password.",
+			{ kind: "adulthood" },
+		);
 	};
 
 	refresh = async (refreshToken: string) => {

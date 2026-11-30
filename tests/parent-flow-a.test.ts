@@ -471,3 +471,87 @@ describe("the child overview", () => {
 		expect(res.status).toBe(404);
 	});
 });
+
+describe("the 18th birthday", () => {
+	const ADULT_USERNAME = "flowa.grown";
+	let grownLinkId: number;
+
+	beforeAll(async () => {
+		/* @info - Creation refuses an adult on purpose, so the fixture is created as a minor and
+		 *  then aged: this is the state a real account reaches on its 18th birthday. */
+		const res = await createChild(parentToken, {
+			firstName: "Grown",
+			lastName: "Child",
+			username: ADULT_USERNAME,
+			dateOfBirth: "2010-06-01",
+		});
+		grownLinkId = ((await res.json()) as any).data.link.id;
+		await sql(
+			`UPDATE users SET date_of_birth = (CURRENT_DATE - INTERVAL '18 years')::date
+			 WHERE username = '${ADULT_USERNAME}'`,
+		);
+	});
+
+	it("refuses a password reset for an 18 year old, with a reason", async () => {
+		const res = await post(
+			`/api/v1/parents/children/${grownLinkId}/reset-password`,
+			parentToken,
+			{ password: "guardian-cannot-123" },
+		);
+		expect(res.status).toBe(403);
+		expect(((await res.json()) as any).error.message).toMatch(/adult/i);
+	});
+
+	it("refuses an unlock for an 18 year old", async () => {
+		const res = await post(
+			`/api/v1/parents/children/${grownLinkId}/unlock`,
+			parentToken,
+			{},
+		);
+		expect(res.status).toBe(403);
+	});
+
+	it("still shows the adult in the list, marked as one", async () => {
+		const res = await app.request("/api/v1/parents/children", {
+			headers: { Authorization: `Bearer ${parentToken}` },
+		});
+		const body = (await res.json()) as any;
+		const grown = body.data.children.find(
+			(child: any) => child.username === ADULT_USERNAME,
+		);
+		expect(grown).toBeTruthy();
+		expect(grown.isAdult).toBe(true);
+	});
+
+	it("tells the student once, at the next login, and converts the account", async () => {
+		const before = await one(
+			`SELECT adulthood_notified_at::text AS notified, account_type FROM users WHERE username = '${ADULT_USERNAME}'`,
+		);
+		expect(before.notified).toBeNull();
+
+		/* @info - The child's password is the one the guardian set at creation, and it still
+		 *  works: the student keeps their own credentials until they change them. */
+		const first = await login(ADULT_USERNAME, PASSWORD);
+		expect(first.status).toBe(200);
+
+		const after = await one(
+			`SELECT adulthood_notified_at::text AS notified, account_type FROM users WHERE username = '${ADULT_USERNAME}'`,
+		);
+		expect(after.notified).not.toBeNull();
+		expect(after.account_type).toBe("standard");
+
+		const notices = await sql(
+			`SELECT title FROM notifications WHERE user_id = (SELECT id FROM users WHERE username = '${ADULT_USERNAME}')
+			 AND metadata->>'kind' = 'adulthood'`,
+		);
+		expect(notices).toHaveLength(1);
+
+		await login(ADULT_USERNAME, PASSWORD);
+		const thenCount = await one(
+			`SELECT count(*)::int AS n FROM notifications
+			 WHERE user_id = (SELECT id FROM users WHERE username = '${ADULT_USERNAME}')
+			 AND metadata->>'kind' = 'adulthood'`,
+		);
+		expect(thenCount.n).toBe(1);
+	});
+});
