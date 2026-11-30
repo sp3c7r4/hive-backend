@@ -89,7 +89,7 @@ app.route("/queue", bullMQAdapter.registerPlugin());
 let server: ReturnType<typeof serve>;
 
 function startServer(port: number = PORT) {
-	const wss = new WebSocketServer({ noServer: true });
+	const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
 	server = serve({
 		fetch: app.fetch,
 		hostname: config.server.hostname,

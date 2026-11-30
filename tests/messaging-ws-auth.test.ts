@@ -3,16 +3,16 @@ import { Hono } from "hono";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import WebSocket, { WebSocketServer } from "ws";
 import { messagingWsHandler } from "@/modules/messaging/messaging.ws";
+import { WebsocketEngine } from "@/services/engine/websocket.engine";
 import { CacheService } from "@/services/cache.service";
 import { JwtService } from "@/services/jwt.service";
 
 /**
  * @info - The WebSocket handshake, over a real socket (a Hono `request()` cannot upgrade).
  *
- * Contract: the FIRST message is `{ type: "auth", token }`; a token in the URL is refused on
- * sight (4401) and never read; anything else before auth, or silence for 5 seconds, closes
- * with 4401. The token must not be accepted from the query string, because that is what put
- * it in logs and console errors.
+ * Contract: the FIRST message is `{ type: "auth", token }`; anything else before auth, or
+ * silence for 5 seconds, closes with 4401. A token in the URL is the deprecated handshake, still
+ * accepted for one release so the backend can deploy before the frontend.
  *
  * Needs local Redis (the session cache) like every other DB or cache backed suite here.
  */
@@ -27,7 +27,7 @@ let token: string;
 beforeAll(async () => {
 	const app = new Hono();
 	app.get("/ws", messagingWsHandler);
-	wss = new WebSocketServer({ noServer: true });
+	wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
 	port = await new Promise<number>((resolve) => {
 		server = serve(
 			{
@@ -103,15 +103,18 @@ describe("WebSocket handshake: first-message auth", () => {
 		expect(res.closeCode).toBeNull();
 	});
 
-	it("refuses a token in the URL on sight, and never reads it", async () => {
-		/* @info - A VALID token in the query string, and then silence. Closing within 1.2s is only
-		 * possible if the URL is refused on sight: a server that ignored it would wait out the
-		 * 5s auth deadline, and one that honoured it would stay open. (An earlier version sent a
-		 * ping, which closes 4401 anyway and could not tell these apart.) */
-		const res = await run(`/ws?token=${encodeURIComponent(token)}`, () => {});
+	it("still accepts a token in the URL for this release (deprecated)", async () => {
+		const res = await run(`/ws?token=${encodeURIComponent(token)}`, (ws) => {
+			setTimeout(() => send(ws, { type: "ping" }), 300);
+		});
+		expect(res.types).toEqual(["auth:ok", "pong"]);
+		expect(res.open).toBe(true);
+	});
+
+	it("closes 4401 on a bad token in the URL", async () => {
+		const res = await run("/ws?token=not-a-token", () => {});
 		expect(res.closeCode).toBe(4401);
 		expect(res.types).toEqual([]);
-		expect(res.open).toBe(false);
 	});
 
 	it("closes 4401 on a bad token in the auth message", async () => {
@@ -142,6 +145,47 @@ describe("WebSocket handshake: first-message auth", () => {
 		expect(res.types.filter((t) => t === "auth:ok")).toHaveLength(1);
 		expect(res.types).toContain("pong");
 		expect(res.open).toBe(true);
+	});
+
+	it("serves a frame sent in the same tick as auth instead of closing", async () => {
+		const res = await run("/ws", (ws) => {
+			send(ws, { type: "auth", token });
+			send(ws, { type: "ping" });
+		});
+		expect(res.types).toEqual(["auth:ok", "pong"]);
+		expect(res.open).toBe(true);
+	});
+
+	it("answers auth:ok once for two auth frames sent in the same tick", async () => {
+		const res = await run("/ws", (ws) => {
+			send(ws, { type: "auth", token });
+			send(ws, { type: "auth", token });
+		});
+		expect(res.types.filter((t) => t === "auth:ok")).toHaveLength(1);
+		expect(res.types).not.toContain("UNKNOWN_EVENT");
+	});
+
+	it("leaves nothing registered when the socket closes right after auth", async () => {
+		for (let i = 0; i < 20; i++) {
+			await run("/ws", (ws) => {
+				send(ws, { type: "auth", token });
+				ws.terminate();
+			}, 50);
+		}
+		await new Promise((r) => setTimeout(r, 500));
+		expect(WebsocketEngine.getInstance().onlineCount(USER_ID)).toBe(0);
+	});
+
+	it("closes 4401 for a valid JWT whose session is gone", async () => {
+		const ghost = JwtService.getInstance().generateToken("auth:ws-no-such-session");
+		const res = await run("/ws", (ws) => send(ws, { type: "auth", token: ghost }));
+		expect(res.closeCode).toBe(4401);
+		expect(res.types).toEqual([]);
+	});
+
+	it("closes 1009 on an oversized frame instead of buffering it", async () => {
+		const res = await run("/ws", (ws) => ws.send("x".repeat(70 * 1024)));
+		expect(res.closeCode).toBe(1009);
 	});
 
 	it("closes 4401 when nobody authenticates within the deadline", async () => {
