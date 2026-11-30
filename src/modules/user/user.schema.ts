@@ -54,6 +54,13 @@ export const updateUserSchema = z.object({
 	bio: z.string().optional(),
 	/** @info - Instructor headline; capped to the users.title column width. */
 	title: z.string().max(120).optional(),
+	/* @info - Set once. The age rules (a managed account is for a minor, a guardian must be an
+	 * adult) are only worth anything if the date cannot be edited later, so the service refuses
+	 * a change after it is set and only an admin path may correct it. */
+	dateOfBirth: z
+		.string()
+		.regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD")
+		.optional(),
 	preferences: z
 		.object({
 			notifications: z

@@ -234,6 +234,9 @@ export class BlogService {
 		const queue = EmailQueueService.getInstance();
 		const postUrl = `${config.siteUrl}/blog/${post.slug}`;
 		for (const recipient of recipients) {
+			/* @info - audience verdict forward: an announcement carries no child data, but a
+			 * managed child has no address, so there is nowhere to forward it to. */
+			if (!recipient.email) continue;
 			await queue.add(EmailJobNames.BLOG_PUBLISHED, {
 				message: { to: recipient.email, subject: post.title },
 				template: EmailTemplates.BLOG_PUBLISHED as any,

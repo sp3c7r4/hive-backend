@@ -65,6 +65,23 @@ export class UserService {
 		if (data.phone !== undefined) updates.phone = data.phone;
 		if (data.bio !== undefined) updates.bio = data.bio;
 		if (data.title !== undefined) updates.title = data.title;
+		if (data.dateOfBirth !== undefined) {
+			/* @info - Set once. Everything age-related reads this column, so a later edit would
+			 * be an age-check bypass. */
+			if ((user as any).dateOfBirth) {
+				throwBadRequestError(
+					"Your date of birth is already set. Contact support to correct it.",
+				);
+			}
+			const parsed = new Date(`${data.dateOfBirth}T00:00:00Z`);
+			if (Number.isNaN(parsed.getTime())) {
+				throwBadRequestError("That is not a real date.");
+			}
+			if (parsed.getTime() > Date.now()) {
+				throwBadRequestError("A date of birth cannot be in the future.");
+			}
+			updates.dateOfBirth = data.dateOfBirth;
+		}
 		if (data.preferences !== undefined) {
 			const existing = (user as any).preferences ?? {};
 			updates.preferences = { ...existing, ...data.preferences };

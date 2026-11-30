@@ -18,7 +18,7 @@ type ConversationRow = {
 	peerId?: number | null;
 	peerFirstName?: string;
 	peerLastName?: string;
-	peerEmail?: string;
+	peerEmail?: string | null;
 	peerAvatarUrl?: string | null;
 	lastMessage: any;
 	unreadCount: number;

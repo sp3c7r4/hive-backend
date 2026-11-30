@@ -13,6 +13,7 @@ import {
 	grabUserIdFromAuthId,
 	throwBadRequestError,
 	throwNotFoundError,
+	throwRateLimitError,
 	throwUnauthorizedError,
 	withPresignedUrl,
 } from "@/helpers";
@@ -128,14 +129,64 @@ export class AuthService {
 
 	login = async (data: ILoginDataWithMetadata) => {
 		const { password, loginType } = data;
-		/* @info - Normalize: stored emails are lowercase (migration 0020) */
-		const email = data.email.toLowerCase();
+		/* @info - One identifier field accepts an email or a username (spec D14). Normalized to
+		 *  lowercase: emails are stored lowercase since migration 0020 and usernames since 0045. */
+		const rawIdentifier = (data.identifier ?? data.email ?? "")
+			.trim()
+			.toLowerCase();
+		const email = rawIdentifier;
+		const username = rawIdentifier.includes("@") ? null : rawIdentifier;
 
-		const user = await this.userRepo.findOne(eq(users.email, email));
-		if (!user) throwNotFoundError("Invalid email or password");
+		/* @info - Per-identifier and per-IP budgets. The identifier budget is keyed on what the
+		 *  caller typed, whether or not a user has it, so a lock never discloses existence. */
+		const failKey = `auth:fail:u:${rawIdentifier}`;
+		const ipFailKey = `auth:fail:ip:${data.ipAddress ?? "unknown"}`;
+		const lockKey = `auth:lock:u:${rawIdentifier}`;
+		const LOCKED = "Too many attempts. Try again in a few minutes.";
+
+		if (await this.cacheService.get(lockKey)) throwRateLimitError(LOCKED);
+		const ipFailures = Number((await this.cacheService.get(ipFailKey)) ?? 0);
+		if (ipFailures >= 20) throwRateLimitError(LOCKED);
+
+		/* @info - One message for every failure, so a login cannot be used to learn whether a
+		 *  username or an address exists. */
+		const fail = async (): Promise<never> => {
+			const identifierFailures = await this.cacheService.incrBy(
+				failKey,
+				1,
+				TTL.IN_15_MINUTES,
+			);
+			const fromIp = await this.cacheService.incrBy(
+				ipFailKey,
+				1,
+				TTL.IN_15_MINUTES,
+			);
+
+			if (identifierFailures >= 5) {
+				await this.cacheService.set(lockKey, true, TTL.IN_15_MINUTES);
+			}
+
+			/* @info - Slower before it stops: a typo costs one normal attempt, a script pays for
+			 *  every guess. Server-side so a client cannot skip it. */
+			const delay =
+				identifierFailures >= 2
+					? Math.min(250 * 2 ** (identifierFailures - 2), 1000)
+					: 0;
+			if (delay > 0) {
+				await new Promise((resolve) => setTimeout(resolve, delay));
+			}
+
+			if (fromIp >= 20) throwRateLimitError(LOCKED);
+			return throwUnauthorizedError("Invalid email or password");
+		};
+
+		const user = username
+			? (await this.userRepo.findMany(eq(users.username, username)))[0]
+			: await this.userRepo.findOne(eq(users.email, email));
+		if (!user) return fail();
 
 		const userAny = user as any;
-		if (userAny.deletedAt) throwNotFoundError("Invalid email or password");
+		if (userAny.deletedAt) return fail();
 		if (userAny.suspendedAt)
 			throwUnauthorizedError("This account is suspended. Contact support.");
 
@@ -147,8 +198,7 @@ export class AuthService {
 					`This account uses ${provider} to sign in. Please continue with that button instead.`,
 				);
 			}
-			if (!userAny.passwordHash)
-				throwNotFoundError("Invalid email or password");
+			if (!userAny.passwordHash) return fail();
 
 			const authId = generateAuthId(user!.id.toString());
 			const otpId = generateOTPId();
@@ -201,14 +251,14 @@ export class AuthService {
 					`This account uses ${provider} to sign in. Please continue with that button instead.`,
 				);
 			}
-			throwNotFoundError("Invalid email or password");
+			return fail();
 		}
 
 		const isPasswordValid = await this.encryptionService.compare(
 			password,
 			userAny.passwordHash,
 		);
-		if (!isPasswordValid) throwUnauthorizedError("Invalid email or password");
+		if (!isPasswordValid) return fail();
 
 		const authId = generateAuthId(user!.id.toString());
 
@@ -602,9 +652,17 @@ export class AuthService {
 			),
 		]);
 
+		const mailbox = user!.email;
+		if (!mailbox) {
+			/* @info - A managed child has no mailbox: a guardian resets the password instead. */
+			return throwBadRequestError(
+				"This account has no email address. Ask your guardian to reset the password.",
+			);
+		}
+
 		this.emailQueueService.add(EmailJobNames.RESET_PASSWORD as any, {
 			message: {
-				to: user!.email,
+				to: mailbox,
 				subject: "Reset your password",
 			},
 			template: "reset-password" as any,

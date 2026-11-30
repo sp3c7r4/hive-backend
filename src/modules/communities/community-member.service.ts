@@ -585,7 +585,11 @@ export class CommunityMemberService {
 						inArray(users.email, valid),
 					),
 				);
-			const members = new Set(memberRows.map((row) => row.email.toLowerCase()));
+			const members = new Set(
+				memberRows
+					.map((row) => row.email?.toLowerCase())
+					.filter((email): email is string => Boolean(email)),
+			);
 
 			const pendingRows = await db
 				.select({ email: communityInvites.email })

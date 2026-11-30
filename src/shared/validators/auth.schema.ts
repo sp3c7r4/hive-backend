@@ -15,11 +15,21 @@ export const selectRoleSchema = z.object({
 
 export const loginUserSchema = z
 	.object({
-		email: z.string().email(),
+		/* @info - Either an email or a username (spec D14). `email` stays for clients that have
+		 *  not shipped the rename yet; the service reads `identifier` first. */
+		identifier: z.string().trim().min(3).max(255).optional(),
+		email: z.string().email().optional(),
 		password: z.string().min(8).optional(),
 		loginType: z.enum(Object.values(AuthLoginTypes) as [string, ...string[]]),
 	})
 	.superRefine((data, ctx) => {
+		if (!data.identifier && !data.email) {
+			ctx.addIssue({
+				code: z.ZodIssueCode.custom,
+				path: ["identifier"],
+				message: "Enter your email or username",
+			});
+		}
 		if (data.loginType === AuthLoginTypes.PASSWORD && !data.password) {
 			ctx.addIssue({
 				code: z.ZodIssueCode.custom,

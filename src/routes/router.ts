@@ -20,6 +20,7 @@ import { liveJoinRouter, liveRouter } from "@/modules/live";
 import { mediaJobsRouter } from "@/modules/media-jobs";
 import { messagingRouter } from "@/modules/messaging";
 import { notificationRouter } from "@/modules/notifications";
+import { parentRouter } from "@/modules/parent";
 import {
 	adminWithdrawalRouter,
 	instructorWithdrawalRouter,
@@ -54,6 +55,7 @@ router.route("/courses", courseRouter);
 router.route("/enrollments", enrollmentRouter);
 router.route("/instructor/earnings", earningsRouter);
 router.route("/instructor", instructorRouter);
+router.route("/parents", parentRouter);
 router.route("/messages", messagingRouter);
 router.route("/members", memberRouter);
 router.route("/modules", moduleRouter);

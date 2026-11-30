@@ -858,6 +858,9 @@ export class LiveSessionService {
 					`${withSecrets.title} starts ${when}. Open your calendar to join.`,
 					{ sessionId: withSecrets.id, communityId: withSecrets.communityId },
 				);
+				/* @info - audience verdict forward: title and time only, and a managed child has
+				 * no mailbox, so the primary guardian's address would be used here in Flow B. */
+				if (!recipient.email) continue;
 				await queue.add(EmailJobNames.LIVE_SESSION_INVITE, {
 					message: {
 						to: recipient.email,

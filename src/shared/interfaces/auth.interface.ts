@@ -9,7 +9,10 @@ export interface SignupData {
 }
 
 export interface LoginData {
-	email: string;
+	/* @info - Either an email or a username. Kept optional and alongside `email` so older
+	 *  clients (which only know `email`) keep working: the service reads `identifier` first. */
+	identifier?: string;
+	email?: string;
 	password: string;
 	loginType: AuthLoginTypes;
 }
