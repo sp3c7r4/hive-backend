@@ -2,7 +2,11 @@ import { Hono } from "hono";
 import { JwtService, ZodEngine } from "@/services";
 import { requireInstructor } from "@/middlewares/auth";
 import { CourseBuilderController } from "./course-builder.controller";
-import { draftSyllabusSchema, moduleRegenerateSchema } from "./course-builder.schema";
+import {
+	draftSyllabusSchema,
+	moduleOutlineRequestSchema,
+	moduleRegenerateSchema,
+} from "./course-builder.schema";
 
 export const courseBuilderRouter = new Hono({ strict: true });
 
@@ -28,4 +32,15 @@ courseBuilderRouter.post(
 	requireInstructor,
 	zod.validate.body(moduleRegenerateSchema),
 	controller.moduleRegenerate,
+);
+
+/* @info - Lesson names only; stateless. Guards: JWT, instructor role. There is no course id in the
+ * request on purpose (nothing is read or written here), so there is no ownership check to make:
+ * the lessons are saved by the client through the lesson API, which enforces ownership. */
+courseBuilderRouter.post(
+	"/course-builder/module-outline",
+	jwt.validateToken,
+	requireInstructor,
+	zod.validate.body(moduleOutlineRequestSchema),
+	controller.moduleOutline,
 );

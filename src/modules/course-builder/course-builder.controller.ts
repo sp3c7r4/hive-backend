@@ -1,4 +1,5 @@
 import type { Context } from "hono";
+import { sendSuccessResponse } from "@/helpers";
 import { throwBadRequestError } from "@/helpers/errors/throw-errors";
 import { CourseBuilderService } from "./course-builder.service";
 
@@ -35,6 +36,20 @@ export class CourseBuilderController {
 
 		const result = await this.service.streamModule(authData.id, body);
 		if (result.kind === "stream") return result.response;
+		throwBadRequestError(
+			result.reason === "pii"
+				? "Please do not share personal contact details in course content."
+				: "That request is not allowed. Remove any instruction-override wording and try again.",
+		);
+	};
+
+	/** @info - POST /ai/course-builder/module-outline: lesson names for one module. */
+	moduleOutline = async (c: Context) => {
+		const authData = c.get("authData");
+		const body = await c.req.json();
+
+		const result = await this.service.generateOutline(authData.id, body);
+		if (result.kind === "ok") return sendSuccessResponse(c, { lessons: result.lessons });
 		throwBadRequestError(
 			result.reason === "pii"
 				? "Please do not share personal contact details in course content."

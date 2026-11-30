@@ -77,3 +77,29 @@ export type CourseDraft = z.infer<typeof courseDraftSchema>;
 export type CourseModule = z.infer<typeof courseModuleSchema>;
 export type QuizQuestionDraft = z.infer<typeof quizQuestionSchema>;
 export type RubricCriterionDraft = z.infer<typeof rubricCriterionSchema>;
+
+/* @info - Lesson OUTLINE: names, a short plain-text description and a type, nothing else. The
+ * instructor writes the content. Plain text on purpose: there is no HTML field here to sanitize. */
+export const MAX_OUTLINE_LESSONS = 8;
+
+export const moduleOutlineRequestSchema = z.object({
+	courseTitle: z.string().trim().min(1).max(255),
+	moduleTitle: z.string().trim().min(1).max(255),
+	/** @info - So the AI does not propose lessons the module already has. */
+	existingLessonTitles: z.array(z.string().min(1).max(255)).max(60).default([]),
+	instructions: z.string().max(2000).optional(),
+	count: z.number().int().min(1).max(MAX_OUTLINE_LESSONS).optional(),
+});
+
+export const outlineLessonSchema = z.object({
+	title: z.string().min(1).max(120),
+	description: z.string().max(300),
+	type: z.enum(["text", "quiz", "assignment"]),
+});
+
+export const moduleOutlineSchema = z.object({
+	lessons: z.array(outlineLessonSchema).min(1).max(MAX_OUTLINE_LESSONS),
+});
+
+export type ModuleOutlineRequest = z.infer<typeof moduleOutlineRequestSchema>;
+export type OutlineLesson = z.infer<typeof outlineLessonSchema>;
