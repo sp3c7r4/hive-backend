@@ -3,30 +3,36 @@ import { z } from "zod";
 export const onboardUserSchema = z.object({
 	bio: z.string().optional(),
 
-	specializationTags: z.preprocess(
-		(val) => {
-			if (typeof val === "string") {
-				try { return JSON.parse(val); } catch { return val; }
+	specializationTags: z.preprocess((val) => {
+		if (typeof val === "string") {
+			try {
+				return JSON.parse(val);
+			} catch {
+				return val;
 			}
-			return val;
-		},
-		z.array(z.string()).optional(),
-	),
+		}
+		return val;
+	}, z.array(z.string()).optional()),
 
-	interestTags: z.preprocess(
-		(val) => {
-			if (typeof val === "string") {
-				try { return JSON.parse(val); } catch { return val; }
+	interestTags: z.preprocess((val) => {
+		if (typeof val === "string") {
+			try {
+				return JSON.parse(val);
+			} catch {
+				return val;
 			}
-			return val;
-		},
-		z.array(z.string()).optional(),
-	),
+		}
+		return val;
+	}, z.array(z.string()).optional()),
 
 	notifications: z.preprocess(
 		(val) => {
 			if (typeof val === "string") {
-				try { return JSON.parse(val); } catch { return val; }
+				try {
+					return JSON.parse(val);
+				} catch {
+					return val;
+				}
 			}
 			return val;
 		},
@@ -39,8 +45,6 @@ export const onboardUserSchema = z.object({
 			})
 			.optional(),
 	),
-
-	childEmail: z.string().email().optional(),
 });
 
 export const updateUserSchema = z.object({

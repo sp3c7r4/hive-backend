@@ -1,22 +1,15 @@
 import { eq } from "drizzle-orm";
 import { RelationalRepository } from "@/bases/repositories";
-import { config } from "@/config";
-import { user_roles, users } from "@/db/postgres.schema";
-import { EmailJobNames } from "@/enums";
+import { user_roles } from "@/db/postgres.schema";
 import { throwBadRequestError, throwNotFoundError } from "@/helpers/errors";
 import { withPresignedUrl } from "@/helpers/storage.helper";
 import type { IAuthData } from "@/interfaces";
 import { instructorProfiles } from "@/modules/instructor/instructor.model";
-import {
-	parentChildLinks,
-	parentProfiles,
-} from "@/modules/parent/parent.model";
 import { studentProfiles } from "@/modules/student/student.model";
 import { UserRepository } from "@/modules/user/user.repository";
 import { UserRoleRepository } from "@/modules/user/user-role.repository";
 import { CacheService } from "@/services/cache.service";
 import { EncryptionService } from "@/services/encryption.service";
-import { EmailQueueService } from "@/services/queues/email.queue.service";
 
 export class UserService {
 	private static instance: UserService;
@@ -24,7 +17,6 @@ export class UserService {
 	private readonly userRepo = UserRepository.getInstance();
 	private readonly userRoleRepo = UserRoleRepository.getInstance();
 	private readonly encryptionService = EncryptionService.getInstance();
-	private readonly emailQueueService = EmailQueueService.getInstance();
 	private readonly cacheService = CacheService.getInstance();
 
 	static getInstance() {
@@ -148,59 +140,6 @@ export class UserService {
 					eq(studentProfiles.userId, userId),
 					{ interestTags: data.interestTags } as any,
 				);
-			}
-		} else if (primaryRole === "parent") {
-			if (data.childEmail) {
-				const child = await this.userRepo.findOne(
-					eq(users.email, data.childEmail),
-				);
-				if (child) {
-					await new RelationalRepository(parentChildLinks).create({
-						parentId: userId,
-						studentId: child.id,
-						status: "active",
-					} as any);
-
-					this.emailQueueService.add(EmailJobNames.CHILD_LINKED as any, {
-						message: {
-							to: user!.email,
-							subject: `${child.firstName} has been linked to your account`,
-						},
-						template: "child-linked" as any,
-						locals: {
-							isActive: true,
-							parentName: user!.firstName,
-							childName: child.firstName,
-							childEmail: child.email,
-							linkedAt: new Date().toLocaleDateString("en-US", {
-								year: "numeric",
-								month: "long",
-								day: "numeric",
-							}),
-							dashboardUrl: `${config.siteUrl}/dashboard`,
-						},
-					});
-				} else {
-					await new RelationalRepository(parentChildLinks).create({
-						parentId: userId,
-						linkedEmail: data.childEmail,
-						status: "pending",
-					} as any);
-
-					this.emailQueueService.add(EmailJobNames.CHILD_LINKED as any, {
-						message: {
-							to: user!.email,
-							subject: `Invitation sent to ${data.childEmail}`,
-						},
-						template: "child-linked" as any,
-						locals: {
-							isActive: false,
-							parentName: user!.firstName,
-							childEmail: data.childEmail,
-							dashboardUrl: `${config.siteUrl}/dashboard`,
-						},
-					});
-				}
 			}
 		}
 
