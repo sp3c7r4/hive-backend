@@ -9,7 +9,9 @@ import {
 	paymentSuccessPage,
 	sendSuccessResponse,
 } from "@/helpers";
-import { throwBadRequestError, throwForbiddenError, throwNotFoundError } from "@/helpers/errors/throw-errors";
+import { throwBadRequestError, throwConflictError, throwForbiddenError, throwNotFoundError } from "@/helpers/errors/throw-errors";
+import { enrollments } from "@/modules/enrollments/enrollment.model";
+import { ParentService } from "@/modules/parent/parent.service";
 import { PaymentMessage } from "@/messages";
 import { getDb } from "@/db/postgres.db";
 import { courses } from "@/modules/courses/course.model";
@@ -46,7 +48,7 @@ export class PaymentController {
 
 	initialize = async (c: Context) => {
 		const authData = c.get("authData");
-		const { type, courseId, communityId, amount } = await c.req.json();
+		const { type, courseId, communityId, amount, studentId } = await c.req.json();
 
 		const db = getDb();
 		const [user] = await db
@@ -102,6 +104,29 @@ export class PaymentController {
 			throwBadRequestError("Either courseId or communityId is required");
 		}
 
+		/* @info - Who gets the course. A guardian paying for a linked child names the child; for
+		 * everyone else the buyer is the learner, exactly as before. */
+		const payerId = Number(authData.id);
+		const beneficiaryId = studentId ? Number(studentId) : payerId;
+		if (beneficiaryId !== payerId) {
+			if (type !== "enrollment") {
+				throwBadRequestError("A guardian can pay for a child's course only.");
+			}
+			await ParentService.getInstance().assertCanActFor(payerId, beneficiaryId);
+			/* @info - Refuse before any money moves, not after. */
+			const [already] = await db
+				.select({ id: enrollments.id })
+				.from(enrollments)
+				.where(
+					and(
+						eq(enrollments.userId, beneficiaryId),
+						eq(enrollments.courseId, Number(courseId)),
+					),
+				)
+				.limit(1);
+			if (already) throwConflictError("Your child is already enrolled in this course.");
+		}
+
 		const reference = `hive-${uuidv4()}`;
 
 		/** @info - Create pending payment row (payerRole + real email; courseId/communityId set) */
@@ -111,7 +136,7 @@ export class PaymentController {
 			enrollmentId: null,
 			courseId: courseId ? Number(courseId) : null,
 			communityId: communityId ? Number(communityId) : null,
-			studentId: Number(authData.id),
+			studentId: beneficiaryId,
 			amount,
 			platformFee: Math.round(amount * 0.1),
 			type,
@@ -131,8 +156,8 @@ export class PaymentController {
 				paymentType: type,
 				courseId: courseId ?? null,
 				communityId: communityId ?? null,
-				studentId: authData.id,
-				payerId: authData.id,
+				studentId: beneficiaryId,
+				payerId,
 			},
 		} as any);
 
@@ -174,6 +199,10 @@ export class PaymentController {
 					await this.settlement.settlePayment({
 						reference,
 						receiptUrl: result?.data?.receipt_url,
+						paid: {
+							amount: result?.data?.amount,
+							currency: result?.data?.currency,
+						},
 					});
 				} else if (pStatus === "failed" || pStatus === "abandoned") {
 					await getDb()

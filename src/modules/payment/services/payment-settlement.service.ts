@@ -44,8 +44,9 @@ export class PaymentSettlementService {
 	settlePayment = async (options: {
 		reference: string;
 		receiptUrl?: string | null;
+		paid: { amount?: number | null; currency?: string | null };
 	}): Promise<boolean> => {
-		const { reference, receiptUrl } = options;
+		const { reference, receiptUrl, paid } = options;
 		if (!reference) return false;
 		const db = getDb();
 
@@ -67,6 +68,15 @@ export class PaymentSettlementService {
 		if (payment.status === "success") {
 			this.log.info("Duplicate charge settlement — already credited", { reference });
 			return true;
+		}
+
+		/* @info - Money check: settle only what Paystack says was actually charged,
+		 *         in the stored amount and in NGN. Fails closed when either is missing. */
+		if (paid?.amount !== payment.amount || paid?.currency !== "NGN") {
+			this.log.warn("Charge does not match the stored payment, not settled", {
+				reference,
+			});
+			return false;
 		}
 
 		/* @info - Resolve payee: course sale → course.instructorId; community sale → owner */
@@ -156,12 +166,15 @@ export class PaymentSettlementService {
 
 				/* @info - Grant access: enrollment for course sales, membership for community sales */
 				if (payment.courseId) {
+					/* @info - The learner is the student on the payment; a guardian-paid enrollment
+					 *  records who paid. Rows from before this existed have student = payer. */
+					const learnerId = payment.studentId ?? payment.payerId;
 					const [existing] = await tx
 						.select({ id: enrollments.id })
 						.from(enrollments)
 						.where(
 							and(
-								eq(enrollments.userId, payment.payerId),
+								eq(enrollments.userId, learnerId),
 								eq(enrollments.courseId, payment.courseId),
 							),
 						)
@@ -170,8 +183,10 @@ export class PaymentSettlementService {
 						const [enrollment] = await tx
 							.insert(enrollments)
 							.values({
-								userId: payment.payerId,
+								userId: learnerId,
 								courseId: payment.courseId,
+								enrolledById:
+									learnerId !== payment.payerId ? payment.payerId : null,
 							} as any)
 							.returning({ id: enrollments.id });
 						await tx

@@ -1,4 +1,4 @@
-import type { Context } from "hono";
+import type { Context, Next } from "hono";
 import { StatusCodes } from "http-status-codes";
 import { sendSuccessResponse } from "@/helpers/response/send-response";
 import { ParentService } from "./parent.service";
@@ -33,6 +33,24 @@ export class ParentController {
 		);
 		/* @info - 204: a password never appears in a response body. */
 		return c.body(null, StatusCodes.NO_CONTENT);
+	};
+
+	assertOwnLink = async (c: Context, next: Next) => {
+		await this.service.assertOwnLink(
+			this.ids.parentId(c),
+			Number(c.req.param("linkId")),
+		);
+		await next();
+	};
+
+	setAvatar = async (c: Context) => {
+		const { key } = c.get("uploadedFile");
+		const data = await this.service.setChildAvatar(
+			this.ids.parentId(c),
+			Number(c.req.param("linkId")),
+			key,
+		);
+		return sendSuccessResponse(c, data);
 	};
 
 	unlock = async (c: Context) => {

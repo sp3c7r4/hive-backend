@@ -36,6 +36,13 @@ const PaystackBaseUrl = "https://api.paystack.co";
 const BANKS_CACHE_KEY = "payments:paystack:banks:ngn";
 const BANKS_LAST_GOOD_KEY = "payments:paystack:banks:ngn:last-good";
 
+/** @info - An axios error carries `config.headers.Authorization` (our secret key), so log only
+ * the message and the HTTP status, never the error object itself. */
+const errInfo = (e: unknown) => ({
+	message: e instanceof Error ? e.message : String(e),
+	status: (e as { response?: { status?: number } })?.response?.status,
+});
+
 export interface PaystackBank {
 	name: string;
 	code: string;
@@ -75,7 +82,7 @@ export class PaystackService extends PaymentGatewayService {
 			);
 			return response.data;
 		} catch (error) {
-			this.log.error("Error initializing transaction", { options, error });
+			this.log.error("Error initializing transaction", { error: errInfo(error) });
 			throwBadRequestError("Error initializing transaction");
 		}
 	};
@@ -89,7 +96,10 @@ export class PaystackService extends PaymentGatewayService {
 			);
 			return response.data;
 		} catch (error) {
-			this.log.error("Error verifying transaction", { options, error });
+			this.log.error("Error verifying transaction", {
+				reference: options.reference,
+				error: errInfo(error),
+			});
 			throwBadRequestError("Error verifying transaction");
 		}
 	};
@@ -158,7 +168,7 @@ export class PaystackService extends PaymentGatewayService {
 			}
 			return banks;
 		} catch (e) {
-			this.log.error("Could not fetch Paystack banks", { error: e });
+			this.log.error("Could not fetch Paystack banks", { error: errInfo(e) });
 			return (await cache.get<PaystackBank[]>(BANKS_LAST_GOOD_KEY)) ?? [];
 		}
 	};
@@ -200,7 +210,7 @@ export class PaystackService extends PaymentGatewayService {
 			});
 			return null;
 		} catch (e) {
-			this.log.error("Could not resolve bank code", { error: e, bankName });
+			this.log.error("Could not resolve bank code", { error: errInfo(e), bankName });
 			return null;
 		}
 	};
@@ -220,7 +230,7 @@ export class PaystackService extends PaymentGatewayService {
 			if (!d?.account_number) return null;
 			return { accountNumber: d.account_number, accountName: d.account_name };
 		} catch (e) {
-			this.log.error("Could not resolve account number", { error: e });
+			this.log.error("Could not resolve account number", { error: errInfo(e) });
 			return null;
 		}
 	};
@@ -243,7 +253,7 @@ export class PaystackService extends PaymentGatewayService {
 			);
 			return { recipientCode: res.data?.data?.recipient_code };
 		} catch (e) {
-			this.log.error("Could not create payout recipient", { error: e });
+			this.log.error("Could not create payout recipient", { error: errInfo(e) });
 			throwBadRequestError("Could not create payout recipient");
 		}
 	};
@@ -271,7 +281,7 @@ export class PaystackService extends PaymentGatewayService {
 				transferCode: res.data?.data?.transfer_code,
 			};
 		} catch (e) {
-			this.log.error("Could not initiate transfer", { error: e, reference });
+			this.log.error("Could not initiate transfer", { error: errInfo(e), reference });
 			throwBadRequestError("Could not initiate transfer");
 		}
 	};
@@ -289,6 +299,7 @@ export class PaystackService extends PaymentGatewayService {
 		return this.settlement.settlePayment({
 			reference,
 			receiptUrl: data?.receipt_url,
+			paid: { amount: data?.amount, currency: data?.currency },
 		});
 	};
 }

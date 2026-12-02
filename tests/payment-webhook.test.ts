@@ -121,7 +121,7 @@ describe("PaystackService.handleChargeSuccess (M1 ledger)", () => {
 		const service = await loadService();
 		const body = {
 			event: "charge.success",
-			data: { reference: "hive-abc", receipt_url: "https://paystack.com/r" },
+			data: { reference: "hive-abc", receipt_url: "https://paystack.com/r", amount: 10000, currency: "NGN" },
 		};
 		const ok = await service.handleWebhook({
 			paystack_signature: sign(body),
@@ -158,7 +158,7 @@ describe("PaystackService.handleChargeSuccess (M1 ledger)", () => {
 			{ ok: true },
 		);
 		const service = await loadService();
-		const body = { event: "charge.success", data: { reference: "hive-abc" } };
+		const body = { event: "charge.success", data: { reference: "hive-abc", amount: 10000, currency: "NGN" } };
 		await service.handleWebhook({
 			paystack_signature: sign(body),
 			body,
@@ -184,7 +184,7 @@ describe("PaystackService.handleChargeSuccess (M1 ledger)", () => {
 			[{ name: "Comm" }], // community name (email)
 		);
 		const service = await loadService();
-		const body = { event: "charge.success", data: { reference: "hive-abc" } };
+		const body = { event: "charge.success", data: { reference: "hive-abc", amount: 10000, currency: "NGN" } };
 		await service.handleWebhook({
 			paystack_signature: sign(body),
 			body,

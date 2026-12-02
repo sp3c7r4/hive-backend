@@ -66,6 +66,8 @@ async function loadService() {
 	return PaymentSettlementService.getInstance();
 }
 
+const PAID = { amount: 10000, currency: "NGN" };
+
 const pendingPayment = {
 	id: 99,
 	reference: "hive-abc",
@@ -103,7 +105,7 @@ describe("PaymentSettlementService", () => {
 		);
 
 		const service = await loadService();
-		const ok = await service.settlePayment({ reference: "hive-abc", receiptUrl: "https://paystack.com/r" });
+		const ok = await service.settlePayment({ reference: "hive-abc", receiptUrl: "https://paystack.com/r", paid: PAID });
 
 		expect(ok).toBe(true);
 		expect(
@@ -117,6 +119,7 @@ describe("PaymentSettlementService", () => {
 		);
 		expect(enrollInsert).toBeDefined();
 		expect(enrollInsert!.payload).toMatchObject({ userId: 7, courseId: 9 });
+		expect((enrollInsert!.payload as any).enrolledById).toBeNull();
 		expect(mocks.emailAdds).toHaveLength(1);
 		expect(mocks.emailAdds[0].payload.message.to).toBe("student@test.com");
 
@@ -124,9 +127,36 @@ describe("PaymentSettlementService", () => {
 		mocks.results.length = 0;
 		mocks.records.length = 0;
 		mocks.results.push([{ ...pendingPayment, status: "success" }]);
-		const again = await service.settlePayment({ reference: "hive-abc" });
+		const again = await service.settlePayment({ reference: "hive-abc", paid: PAID });
 		expect(again).toBe(true);
 		expect(mocks.records).toHaveLength(0);
+	});
+
+	it("enrolls the child, not the guardian, on a guardian-paid sale and records who paid", async () => {
+		mocks.results.push(
+			[{ ...pendingPayment, studentId: 21 }], // payer 7 pays for student 21
+			[{ instructorId: 5 }],
+			[{ ...pendingPayment, studentId: 21 }],
+			{ ok: true },
+			[],
+			{ ok: true },
+			{ ok: true },
+			[], // child has no enrollment yet
+			[{ id: 56 }],
+			{ ok: true },
+			[{ email: "parent@test.com", firstName: "Parent" }],
+			[{ title: "Intro To TS" }],
+		);
+		const service = await loadService();
+		expect(await service.settlePayment({ reference: "hive-abc", paid: PAID })).toBe(true);
+		const enrollInsert = mocks.records.find(
+			(r) => r.kind === "insert" && (r.payload as any).courseId === 9,
+		);
+		expect(enrollInsert!.payload).toMatchObject({
+			userId: 21,
+			courseId: 9,
+			enrolledById: 7,
+		});
 	});
 
 	it("does not double-enroll when an enrollment already exists", async () => {
@@ -144,7 +174,7 @@ describe("PaymentSettlementService", () => {
 		);
 
 		const service = await loadService();
-		const ok = await service.settlePayment({ reference: "hive-abc" });
+		const ok = await service.settlePayment({ reference: "hive-abc", paid: PAID });
 		expect(ok).toBe(true);
 		const enrollInserts = mocks.records.filter(
 			(r) => r.kind === "insert" && (r.payload as any).courseId === 9,
@@ -167,7 +197,7 @@ describe("PaymentSettlementService", () => {
 		);
 
 		const service = await loadService();
-		const ok = await service.settlePayment({ reference: "hive-abc" });
+		const ok = await service.settlePayment({ reference: "hive-abc", paid: PAID });
 		expect(ok).toBe(true);
 		const memberInsert = mocks.records.find(
 			(r) => r.kind === "insert" && (r.payload as any).communityId === 3,
@@ -181,10 +211,22 @@ describe("PaymentSettlementService", () => {
 		});
 	});
 
+	it.each([
+		["a smaller amount", { amount: 100, currency: "NGN" }],
+		["another currency", { amount: 10000, currency: "USD" }],
+		["a missing amount", { currency: "NGN" }],
+		["a missing currency", { amount: 10000 }],
+	])("refuses to settle when Paystack reports %s, and writes nothing", async (_n, paid) => {
+		mocks.results.push([{ ...pendingPayment }]);
+		const service = await loadService();
+		expect(await service.settlePayment({ reference: "hive-abc", paid })).toBe(false);
+		expect(mocks.records).toHaveLength(0);
+	});
+
 	it("unknown reference: logs and returns true (stop retries)", async () => {
 		mocks.results.push([]); // payment lookup: nothing
 		const service = await loadService();
-		const ok = await service.settlePayment({ reference: "hive-unknown" });
+		const ok = await service.settlePayment({ reference: "hive-unknown", paid: PAID });
 		expect(ok).toBe(true);
 		expect(mocks.records).toHaveLength(0);
 	});

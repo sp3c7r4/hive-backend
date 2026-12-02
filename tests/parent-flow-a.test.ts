@@ -47,6 +47,14 @@ const one = async (statement: string) => (await sql(statement))[0];
 
 const cleanup = async () => {
 	await sql(
+		`DELETE FROM payments WHERE payer_id IN (SELECT id FROM users WHERE lower(coalesce(email,'')) LIKE 'flowa.%@hive.test')`,
+	);
+	await sql(
+		`DELETE FROM enrollments WHERE course_id IN (SELECT id FROM courses WHERE slug = 'flowa-paid-course')`,
+	);
+	await sql(`DELETE FROM courses WHERE slug = 'flowa-paid-course'`);
+	await sql(`DELETE FROM communities WHERE slug = 'flowa-community'`);
+	await sql(
 		`DELETE FROM parent_child_links WHERE parent_id IN (SELECT id FROM users WHERE lower(coalesce(email,'')) LIKE 'flowa.%@hive.test')`,
 	);
 	await sql(
@@ -264,6 +272,39 @@ describe("Flow A: creating a child account", () => {
 		expect(unlock.status).toBe(404);
 	});
 
+	it("answers 404, not 500, for a link id that is not a whole number", async () => {
+		for (const bad of ["abc", "0", "-3", "1.5"]) {
+			const overview = await post(
+				`/api/v1/parents/children/${bad}/overview`,
+				parentToken,
+				undefined,
+				"GET",
+			);
+			expect(overview.status, `overview ${bad}`).toBe(404);
+			const unlock = await post(
+				`/api/v1/parents/children/${bad}/unlock`,
+				parentToken,
+				{},
+			);
+			expect(unlock.status, `unlock ${bad}`).toBe(404);
+		}
+	});
+
+	it("guards the child photo route: not your link 404, not a guardian 403, no file is a 4xx", async () => {
+		const put = (token: string, id: number | string) =>
+			app.request(`/api/v1/parents/children/${id}/avatar`, {
+				method: "PUT",
+				headers: { Authorization: `Bearer ${token}` },
+				body: new FormData(),
+			});
+		expect((await put(otherParentToken, linkId)).status).toBe(404);
+		expect((await put(parentToken, "abc")).status).toBe(404);
+		expect((await put(studentToken, linkId)).status).toBe(403);
+		const own = await put(parentToken, linkId);
+		expect(own.status).toBeGreaterThanOrEqual(400);
+		expect(own.status).toBeLessThan(500);
+	});
+
 	it("resets the password with a 204 and an empty body", async () => {
 		const res = await post(
 			`/api/v1/parents/children/${linkId}/reset-password`,
@@ -278,6 +319,30 @@ describe("Flow A: creating a child account", () => {
 
 		const newPassword = await login(CHILD_USERNAME, "second-password-123");
 		expect(newPassword.status).toBe(200);
+	});
+
+	it("tells the child to change the password, and stops once they do (AC3)", async () => {
+		const signIn = await login(CHILD_USERNAME, "second-password-123");
+		const signedIn = (await signIn.json()) as any;
+		expect(signedIn.data.user.mustChangePassword).toBe(true);
+
+		const change = await app.request("/api/v1/user/password", {
+			method: "PUT",
+			headers: {
+				"Content-Type": "application/json",
+				Authorization: `Bearer ${signedIn.data.accessToken}`,
+			},
+			body: JSON.stringify({
+				currentPassword: "second-password-123",
+				newPassword: "second-password-123",
+			}),
+		});
+		expect(change.status).toBe(200);
+
+		const row = await one(
+			`SELECT must_change_password FROM users WHERE username = '${CHILD_USERNAME}'`,
+		);
+		expect(row.must_change_password).toBe(false);
 	});
 });
 
@@ -553,5 +618,97 @@ describe("the 18th birthday", () => {
 			 AND metadata->>'kind' = 'adulthood'`,
 		);
 		expect(thenCount.n).toBe(1);
+	});
+});
+
+describe("a guardian paying for a child's course", () => {
+	const PRICE = 500000;
+	let courseId: number;
+	let childId: number;
+	let strangerStudentId: number;
+
+	const initialize = (token: string, body: Record<string, unknown>) =>
+		post("/api/v1/payment/initialize", token, {
+			type: "enrollment",
+			courseId,
+			amount: PRICE,
+			...body,
+		});
+	const paymentsFor = async (payerEmail: string) =>
+		(
+			await one(
+				`SELECT count(*)::int AS n FROM payments WHERE payer_id = (SELECT id FROM users WHERE email = '${payerEmail}')`,
+			)
+		).n as number;
+
+	beforeAll(async () => {
+		const instructorId = await seedUser("Inst", "flowa.instructor@hive.test", {
+			role: "instructor",
+		});
+		const community = await one(
+			`INSERT INTO communities (name, slug, owner_id) VALUES ('Flow A', 'flowa-community', ${instructorId}) RETURNING id`,
+		);
+		courseId = (
+			await one(
+				`INSERT INTO courses (instructor_id, community_id, title, slug, status, price)
+				 VALUES (${instructorId}, ${community.id}, 'Flow A paid', 'flowa-paid-course', 'published', ${PRICE}) RETURNING id`,
+			)
+		).id;
+		/* @info - A fresh budget: the earlier describes spent most of this guardian's 10 children. */
+		const created = await createChild(parentToken, {
+			username: "flowa.payee",
+			firstName: "Payee",
+		});
+		expect(created.status).toBe(201);
+		childId = ((await created.json()) as any).data.child.userId;
+		strangerStudentId = (
+			await one(`SELECT id FROM users WHERE email = '${STUDENT_EMAIL}'`)
+		).id;
+	});
+
+	it("refuses a child who is not yours with the same 404 as an unknown id, and starts no payment", async () => {
+		const before = await paymentsFor(OTHER_PARENT_EMAIL);
+		expect((await initialize(otherParentToken, { studentId: childId })).status).toBe(404);
+		expect((await initialize(parentToken, { studentId: strangerStudentId })).status).toBe(404);
+		expect((await initialize(parentToken, { studentId: 987654321 })).status).toBe(404);
+		expect(await paymentsFor(OTHER_PARENT_EMAIL)).toBe(before);
+	});
+
+	it("will not let a student name another student", async () => {
+		const res = await initialize(studentToken, { studentId: childId });
+		expect(res.status).toBe(404);
+	});
+
+	it("takes courses only, never a community, for a child", async () => {
+		/* @info - A real, priced community, so the 400 can only come from the guardian guard and not from a missing or free community. */
+		const community = await one(
+			`UPDATE communities SET price = 1000 WHERE slug = 'flowa-community' RETURNING id`,
+		);
+		const res = await post("/api/v1/payment/initialize", parentToken, {
+			type: "community",
+			communityId: community.id,
+			amount: 1000,
+			studentId: childId,
+		});
+		expect(res.status).toBe(400);
+		expect(JSON.stringify(await res.json())).toContain(
+			"A guardian can pay for a child's course only.",
+		);
+	});
+
+	it("refuses a price that does not match, before the link is even looked at", async () => {
+		const res = await initialize(parentToken, { studentId: childId, amount: 1 });
+		expect(res.status).toBe(400);
+	});
+
+	it("refuses with 409 when the child is already enrolled, before any money moves", async () => {
+		await sql(
+			`INSERT INTO enrollments (user_id, course_id) VALUES (${childId}, ${courseId})`,
+		);
+		const before = await paymentsFor(PARENT_EMAIL);
+		const res = await initialize(parentToken, { studentId: childId });
+		expect(res.status).toBe(409);
+		expect(((await res.json()) as any).error.message).toMatch(/already enrolled/i);
+		expect(await paymentsFor(PARENT_EMAIL)).toBe(before);
 	});
 });

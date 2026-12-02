@@ -203,7 +203,12 @@ export class UserService {
 		if (!isValid) throwBadRequestError("Current password is incorrect.");
 
 		const newHash = await this.encryptionService.hash(newPassword);
-		await this.userRepo.update(userId, { passwordHash: newHash } as any);
+		/* @info - A guardian-set password is temporary (parent spec AC3): choosing a new one ends the
+		 *  "must change" state. A guardian reset sets it again. */
+		await this.userRepo.update(userId, {
+			passwordHash: newHash,
+			mustChangePassword: false,
+		} as any);
 
 		/* Preserve current session, kill all other auth + refresh entries */
 		await this.invalidateOtherTokens(authData);

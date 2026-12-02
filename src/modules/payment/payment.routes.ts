@@ -17,6 +17,8 @@ const initializeSchema = z.object({
 	courseId: z.number().optional(),
 	communityId: z.number().optional(),
 	amount: z.number().positive(),
+	/* @info - A linked guardian paying for a child's course. Courses only; the server checks the link. */
+	studentId: z.number().int().positive().optional(),
 });
 
 paymentRouter.post(

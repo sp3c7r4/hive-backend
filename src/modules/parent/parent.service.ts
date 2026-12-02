@@ -2,6 +2,7 @@ import { and, desc, eq, inArray, max, ne, sql } from "drizzle-orm";
 import { TTL } from "@/constants/ttl.constant";
 import { getDb } from "@/db/postgres.db";
 import { ageInYears, isAdult } from "@/helpers/audience.helper";
+import { withPresignedUrl } from "@/helpers/storage.helper";
 import {
 	throwConflictError,
 	throwForbiddenError,
@@ -154,6 +155,11 @@ export class ParentService {
 		consentMethod: string | null;
 		consentGivenAt: Date | null;
 	}> => {
+		/* @info - A path segment that is not a whole number reached the query as NaN and answered
+		 *  500. It is the same 404 as a link that is not yours, so nothing is revealed. */
+		if (!Number.isInteger(linkId) || linkId < 1) {
+			return throwNotFoundError(ParentMessages.LINK_NOT_FOUND);
+		}
 		const link = await this.repo.findLiveLink(parentId, linkId);
 		const studentId = link?.studentId ?? null;
 		/* @info - `return throw...` narrows; a bare call statement does not (the helpers are
@@ -195,6 +201,47 @@ export class ParentService {
 			parentId,
 			childId: link.studentId,
 		});
+	};
+
+	/**
+	 * @info - The one rule for "a guardian acts for this child" outside the parent module (paying
+	 *  for a course). An ACTIVE link to a MINOR, or a 404 that is the same for a stranger's child,
+	 *  an unknown id and an adult: nothing is revealed about who the student is.
+	 */
+	assertCanActFor = async (parentId: number, studentId: number) => {
+		if (!Number.isInteger(studentId) || studentId < 1) {
+			return throwNotFoundError(ParentMessages.LINK_NOT_FOUND);
+		}
+		const [link] = await getDb()
+			.select({ id: parentChildLinks.id })
+			.from(parentChildLinks)
+			.where(
+				and(
+					eq(parentChildLinks.parentId, parentId),
+					eq(parentChildLinks.studentId, studentId),
+					eq(parentChildLinks.status, "active"),
+				),
+			)
+			.limit(1);
+		if (!link) return throwNotFoundError(ParentMessages.LINK_NOT_FOUND);
+		await this.assertChildIsMinor(studentId);
+	};
+
+	/** @info - Runs before the upload middleware, so a stranger's link is a 404 before any file is stored. */
+	assertOwnLink = async (parentId: number, linkId: number) => {
+		const link = await this.requireLiveLink(parentId, linkId);
+		await this.assertChildIsMinor(link.studentId);
+	};
+
+	/** @info - The file is already stored by the upload middleware; this only points the child at it. */
+	setChildAvatar = async (parentId: number, linkId: number, key: string) => {
+		const link = await this.requireLiveLink(parentId, linkId);
+		await this.assertChildIsMinor(link.studentId);
+		await getDb()
+			.update(users)
+			.set({ avatarUrl: key })
+			.where(eq(users.id, link.studentId));
+		return withPresignedUrl({ avatarUrl: key }, "avatarUrl");
 	};
 
 	/**
@@ -268,7 +315,8 @@ export class ParentService {
 					userId: link.studentId,
 					name: child ? `${child.firstName} ${child.lastName}` : null,
 					username: child?.username ?? null,
-					avatarUrl: child?.avatarUrl ?? null,
+					avatarUrl: withPresignedUrl({ avatarUrl: child?.avatarUrl ?? null }, "avatarUrl")
+						.avatarUrl,
 					status: link.status,
 					relationship: link.relationship,
 					isPrimary: link.isPrimary,
@@ -424,7 +472,8 @@ export class ParentService {
 						userId: child.id,
 						name: `${child.firstName} ${child.lastName}`,
 						username: child.username,
-						avatarUrl: child.avatarUrl,
+						avatarUrl: withPresignedUrl({ avatarUrl: child.avatarUrl }, "avatarUrl")
+							.avatarUrl,
 						dateOfBirth: child.dateOfBirth,
 					}
 				: null,
