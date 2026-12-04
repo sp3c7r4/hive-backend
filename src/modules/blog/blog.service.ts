@@ -10,6 +10,7 @@ import { user_roles } from "@/modules/user/user-role.model";
 import { EmailQueueService } from "@/services/queues/email.queue.service";
 import { BlogFieldError, BlogMessages } from "./blog.message";
 import { type BlogPost, blogPostReactions, blogPosts } from "./blog.model";
+import { revalidateBlog } from "./blog.revalidate";
 import { BLOG_REACTION_EMOJIS } from "./blog.schema";
 
 export type BlogNotifyRole = "instructor" | "student" | "parent";
@@ -183,6 +184,7 @@ export class BlogService {
 					? await this.announce(row, data.notifyRoles)
 					: 0;
 
+			await revalidateBlog(row!.slug);
 			return {
 				...toDetail(row!),
 				...(notified > 0 ? { notified } : {}),
@@ -262,8 +264,9 @@ export class BlogService {
 		const [row] = await getDb()
 			.delete(blogPosts)
 			.where(eq(blogPosts.id, id))
-			.returning({ id: blogPosts.id });
+			.returning({ id: blogPosts.id, slug: blogPosts.slug });
 		if (!row) throwNotFoundError(BlogMessages.NOT_FOUND);
+		await revalidateBlog(row!.slug);
 	}
 
 	async adminGet(id: number): Promise<BlogPostDto> {

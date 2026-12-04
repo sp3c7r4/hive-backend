@@ -124,6 +124,10 @@ const EnvSchema = z.object({
 	 * its own key, not ENCRYPTION_KEY: rotating one must not open the other's
 	 * secrets, and a short-lived ticket has a different blast radius. */
 	LIVE_TICKET_SECRET: z.string().min(32),
+	/* @info - Shared with the frontend's /api/revalidate so publishing a blog post clears its
+	 * cached pages. Optional: unset, the backend skips the call and pages refresh on their own
+	 * 5 minute expiry. */
+	REVALIDATE_SECRET: z.string().min(32).optional(),
 });
 
 export type EnvType = z.infer<typeof EnvSchema>;

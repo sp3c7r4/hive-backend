@@ -45,6 +45,7 @@ export const config = {
 	 * button in Gmail and Outlook, which is what users were clicking. FRONTEND_URL is
 	 * the app, scheme included, so every person-facing link is built from this. */
 	siteUrl: env.FRONTEND_URL.replace(/\/+$/, ""),
+	revalidateSecret: env.REVALIDATE_SECRET,
 	deployEnv: env.DEPLOY_ENV,
 	googleDriveRedirectUri:
 		env.GOOGLE_DRIVE_REDIRECT_URI ??
