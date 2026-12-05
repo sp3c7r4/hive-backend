@@ -9,6 +9,7 @@ export interface EmailJobData<L> {
 		cc?: string[];
 		bcc?: string[];
 		replyTo?: string;
+		headers?: Record<string, string>;
 		/* @info - A calendar invite is the first real attachment; nodemailer takes the
 		 * shape below, so the job type carries it rather than the worker growing a
 		 * per-template special case. */

@@ -211,12 +211,23 @@ describe("blog", () => {
 				).total,
 			);
 
+			const emailed = Number(
+				(
+					(
+						await sql(
+							`SELECT count(*)::int AS total FROM user_roles r JOIN users u ON u.id = r.user_id WHERE r.role = 'student' AND u.email IS NOT NULL`,
+						)
+					)[0] as { total: number }
+				).total,
+			);
+
 			const published = await service.update(post.id, {
 				status: "published",
 				notifyRoles: ["student"],
 			});
 			expect(published.notified).toBe(total);
-			expect(queued.add).toHaveBeenCalledTimes(total);
+			/* @info - A managed child has no address, so only students with an email get mail. */
+			expect(queued.add).toHaveBeenCalledTimes(emailed);
 
 			const rows = await sql(
 				`SELECT user_id, type, role, metadata FROM notifications
@@ -236,6 +247,49 @@ describe("blog", () => {
 			});
 			expect(edited.notified).toBeUndefined();
 			expect(queued.add).not.toHaveBeenCalled();
+		});
+
+		it("skips email for an unsubscribed user, keeps the in-app notice, and adds the unsubscribe headers", async () => {
+			const post = await make("unsub");
+			await sql(
+				`UPDATE users SET marketing_emails_off_at = now() WHERE id = ${ids.student}`,
+			);
+			queued.add.mockClear();
+			const total = Number(
+				(
+					(
+						await sql(
+							`SELECT count(*)::int AS total FROM user_roles r JOIN users u ON u.id = r.user_id WHERE r.role = 'student' AND u.email IS NOT NULL`,
+						)
+					)[0] as { total: number }
+				).total,
+			);
+			try {
+				await service.update(post.id, {
+					status: "published",
+					notifyRoles: ["student"],
+				});
+				const sent = queued.add.mock.calls.map((call) => call[1]);
+				expect(sent).toHaveLength(total - 1);
+				expect(
+					sent.some((job) => job.message.to.includes(`${stamp}.student@`)),
+				).toBe(false);
+				const headers = sent[0].message.headers;
+				expect(headers["List-Unsubscribe"]).toMatch(
+					/\/api\/v1\/email\/unsubscribe\/\d+\./,
+				);
+				expect(headers["List-Unsubscribe-Post"]).toBe(
+					"List-Unsubscribe=One-Click",
+				);
+				const notices = await sql(
+					`SELECT 1 FROM notifications WHERE user_id = ${ids.student} AND metadata->>'slug' = '${post.slug}'`,
+				);
+				expect(notices).toHaveLength(1);
+			} finally {
+				await sql(
+					`UPDATE users SET marketing_emails_off_at = NULL WHERE id = ${ids.student}`,
+				);
+			}
 		});
 
 		it("refuses reactions on a draft", async () => {

@@ -127,6 +127,7 @@ export class EmailService {
 			bcc: options.message?.bcc,
 			replyTo: options.message?.replyTo,
 			attachments: options.message?.attachments,
+			headers: options.message?.headers,
 		};
 
 		if (options?.bodyMode === "text") {

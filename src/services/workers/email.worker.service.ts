@@ -12,6 +12,7 @@ interface EmailJobData {
 		cc?: string[];
 		bcc?: string[];
 		replyTo?: string;
+		headers?: Record<string, string>;
 		attachments?: {
 			filename?: string;
 			content?: string;

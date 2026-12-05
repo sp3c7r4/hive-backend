@@ -4,6 +4,7 @@ import { getDb } from "@/db/postgres.db";
 import { EmailJobNames, EmailTemplates } from "@/enums";
 import { throwNotFoundError } from "@/helpers/errors/throw-errors";
 import { sanitizeRichText } from "@/helpers/sanitize-html.helper";
+import { signUnsubscribeToken } from "@/modules/email-preferences/unsubscribe-token";
 import { notifications } from "@/modules/notifications/notification.model";
 import { users } from "@/modules/user/user.model";
 import { user_roles } from "@/modules/user/user-role.model";
@@ -210,6 +211,7 @@ export class BlogService {
 				id: users.id,
 				email: users.email,
 				firstName: users.firstName,
+				emailsOff: users.marketingEmailsOffAt,
 				role: user_roles.role,
 			})
 			.from(users)
@@ -238,9 +240,18 @@ export class BlogService {
 		for (const recipient of recipients) {
 			/* @info - audience verdict forward: an announcement carries no child data, but a
 			 * managed child has no address, so there is nowhere to forward it to. */
-			if (!recipient.email) continue;
+			if (!recipient.email || recipient.emailsOff) continue;
+			const token = signUnsubscribeToken(recipient.id);
 			await queue.add(EmailJobNames.BLOG_PUBLISHED, {
-				message: { to: recipient.email, subject: post.title },
+				message: {
+					to: recipient.email,
+					subject: post.title,
+					/* @info - RFC 8058: Gmail and Yahoo show their own Unsubscribe button from these. */
+					headers: {
+						"List-Unsubscribe": `<${config.getEnvUrl()}/api/v1/email/unsubscribe/${token}>`,
+						"List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+					},
+				},
 				template: EmailTemplates.BLOG_PUBLISHED as any,
 				locals: {
 					firstName: recipient.firstName,
@@ -250,7 +261,7 @@ export class BlogService {
 					readMinutes: readMinutes(post.content),
 					coverImageUrl: post.coverImageUrl,
 					postUrl,
-					settingsUrl: `${config.siteUrl}/dashboard/settings`,
+					unsubscribeUrl: `${config.siteUrl}/unsubscribe?t=${token}`,
 				},
 				identifier: `blog-${post.id}`,
 				idempotencyKey: `blog-${post.id}-${recipient.id}`,

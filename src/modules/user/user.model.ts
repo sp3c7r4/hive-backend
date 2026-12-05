@@ -35,6 +35,9 @@ export const users = pgTable(TableNames.USERS, {
 	/** @info - When the student was told they now control the account. Set once by the login
 	 *         check, so an 18th birthday is announced once and not on every session. */
 	adulthoodNotifiedAt: timestamp("adulthood_notified_at"),
+	/** @info - Set when the user unsubscribes from broadcast email (blog announcements). Null
+	 *         means they still receive it. Receipts and security email ignore it. */
+	marketingEmailsOffAt: timestamp("marketing_emails_off_at"),
 	passwordHash: varchar("password_hash", { length: 255 }),
 	avatarUrl: varchar("avatar_url", { length: 500 }),
 	bio: text("bio"),

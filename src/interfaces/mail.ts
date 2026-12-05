@@ -16,6 +16,7 @@ interface MailOptions {
 	text?: string;
 	html?: string;
 	attachments?: Attachment[];
+	headers?: Record<string, string>;
 }
 
 export interface EmailOptions<T = any> {

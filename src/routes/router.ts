@@ -12,6 +12,7 @@ import { communityRouter, memberRouter } from "@/modules/communities";
 import { courseBuilderRouter } from "@/modules/course-builder";
 import { courseRouter, moduleRouter } from "@/modules/courses";
 import { earningsRouter } from "@/modules/earnings";
+import { emailPreferencesRouter } from "@/modules/email-preferences";
 import { enrollmentRouter } from "@/modules/enrollments";
 import { googleDriveRouter } from "@/modules/google-drive";
 import { instructorRouter } from "@/modules/instructor";
@@ -49,6 +50,7 @@ router.route("/student", studentRouter);
  * admin router's own middleware would otherwise answer /admin/blog first. */
 router.route("/admin/blog", adminBlogRouter);
 router.route("/blog", blogRouter);
+router.route("/email", emailPreferencesRouter);
 router.route("/admin", adminRouter);
 router.route("/communities", communityRouter);
 router.route("/courses", courseRouter);
