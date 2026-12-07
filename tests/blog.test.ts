@@ -292,6 +292,24 @@ describe("blog", () => {
 			}
 		});
 
+		it("announces once when the same publish arrives twice at the same time", async () => {
+			const post = await make("double-publish");
+			queued.add.mockClear();
+			const send = () =>
+				service.update(post.id, { status: "published", notifyRoles: ["student"] });
+			const [a, b] = await Promise.all([send(), send()]);
+			const winners = [a, b].filter((r) => r.notified !== undefined);
+			expect(winners).toHaveLength(1);
+			const mine = queued.add.mock.calls.filter((call) =>
+				call[1].message.to.includes(`${stamp}.student@`),
+			);
+			expect(mine).toHaveLength(1);
+			const notices = await sql(
+				`SELECT 1 FROM notifications WHERE user_id = ${ids.student} AND metadata->>'slug' = '${post.slug}'`,
+			);
+			expect(notices).toHaveLength(1);
+		});
+
 		it("refuses reactions on a draft", async () => {
 			const draft = await make("react-draft");
 			await expect(

@@ -1,4 +1,4 @@
-import { and, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, ilike, inArray, isNull, or, sql } from "drizzle-orm";
 import { config } from "@/config";
 import { getDb } from "@/db/postgres.db";
 import { EmailJobNames, EmailTemplates } from "@/enums";
@@ -170,16 +170,31 @@ export class BlogService {
 		if (Object.keys(updates).length === 0) return toDetail(existing!);
 
 		try {
-			const [row] = await db
+			/* @info - The first publish is claimed in the UPDATE itself (published_at must still
+			 * be null), not decided from the read above. Two requests for the same publish, a
+			 * double click or a retry, both read null; only one UPDATE can match, so only one
+			 * announces. The loser keeps the post as the winner saved it. */
+			const claimsFirstPublish =
+				updates.status === "published" && existing!.publishedAt === null;
+			let [row] = await db
 				.update(blogPosts)
 				.set(updates)
-				.where(eq(blogPosts.id, id))
+				.where(
+					claimsFirstPublish
+						? and(eq(blogPosts.id, id), isNull(blogPosts.publishedAt))
+						: eq(blogPosts.id, id),
+				)
 				.returning();
+			const firstPublish = claimsFirstPublish && !!row;
+			if (!row && claimsFirstPublish)
+				[row] = await db
+					.select()
+					.from(blogPosts)
+					.where(eq(blogPosts.id, id))
+					.limit(1);
 
 			/* @info - Only the first publish, and only when the admin named an audience. An
 			 * edit to a live article must not spam everyone again. */
-			const firstPublish =
-				updates.status === "published" && existing!.publishedAt === null;
 			const notified =
 				firstPublish && data.notifyRoles?.length && row
 					? await this.announce(row, data.notifyRoles)

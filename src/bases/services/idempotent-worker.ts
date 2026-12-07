@@ -9,7 +9,10 @@
 
 import type { Job } from "bullmq";
 import { CacheService } from "@/services/cache.service";
-import { BaseWorkerService, type BaseWorkerOptions } from "./base.worker.service";
+import {
+	type BaseWorkerOptions,
+	BaseWorkerService,
+} from "./base.worker.service";
 
 export abstract class IdempotentWorkerService<
 	T extends { idempotencyKey?: string } = any,
@@ -20,6 +23,12 @@ export abstract class IdempotentWorkerService<
 		super(options);
 		this.cache = CacheService.getInstance();
 	}
+
+	/** @info - How long a finished job's key keeps blocking a repeat. 0 keeps the old
+	 * behaviour (the lock only blocks a concurrent twin). The lock used to be deleted the
+	 * moment a job ended, so a second request with the same key a few seconds later sent
+	 * the email again. A failed job always frees its key, so retries still run. */
+	protected doneTtlSeconds = 0;
 
 	/** Override this instead of process(). */
 	protected abstract idempotentProcess(job: Job<T>): Promise<void>;
@@ -51,8 +60,12 @@ export abstract class IdempotentWorkerService<
 
 		try {
 			await this.idempotentProcess(job);
-		} finally {
+		} catch (error) {
 			await this.cache.redis.del(lockKey);
+			throw error;
 		}
+		if (this.doneTtlSeconds > 0)
+			await this.cache.redis.set(lockKey, "done", "EX", this.doneTtlSeconds);
+		else await this.cache.redis.del(lockKey);
 	}
 }

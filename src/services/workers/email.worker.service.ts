@@ -30,6 +30,10 @@ export class EmailWorkerService extends IdempotentWorkerService<EmailJobData> {
 
 	private readonly emailService: EmailService;
 
+	/* @info - A week: long enough to absorb a double-clicked publish or a retried request,
+	 * short enough that a legitimate resend with the same key works the next week. */
+	protected override doneTtlSeconds = 7 * 24 * 60 * 60;
+
 	static getInstance() {
 		if (!this.instance) {
 			this.instance = new EmailWorkerService();
