@@ -1,6 +1,7 @@
 import type { Job } from "bullmq";
 import { IdempotentWorkerService } from "@/bases";
 import { QueueNames } from "@/enums";
+import { maskEmail } from "@/helpers/log-redact.helper";
 import { EmailService } from "@/services/mail.service";
 import { logger } from "@/utils";
 
@@ -54,7 +55,7 @@ export class EmailWorkerService extends IdempotentWorkerService<EmailJobData> {
 		try {
 			logger.info(`Processing email job ${job.id}`, {
 				jobName: job.name,
-				recipient: job.data?.message?.to,
+				recipient: maskEmail(job.data?.message?.to),
 			});
 			const { message, template, locals } = job.data;
 
@@ -69,7 +70,7 @@ export class EmailWorkerService extends IdempotentWorkerService<EmailJobData> {
 			logger.error(`Error processing email job ${job.id}`, {
 				error: error.message,
 				stack: error.stack,
-				recipient: job.data?.message?.to,
+				recipient: maskEmail(job.data?.message?.to),
 			});
 			throw error;
 		}

@@ -6,6 +6,7 @@ import { aiTutorRouter } from "@/modules/ai-tutor";
 import { quizRouter, submissionRouter } from "@/modules/assessments";
 import { authRouter } from "@/modules/auth";
 import { adminBlogRouter, blogRouter } from "@/modules/blog";
+import { formsPublicRouter, formsRouter } from "@/modules/forms";
 import { calendarRouter } from "@/modules/calendar";
 import { certificateRouter } from "@/modules/certificates";
 import { communityRouter, memberRouter } from "@/modules/communities";
@@ -51,6 +52,9 @@ router.route("/student", studentRouter);
 router.route("/admin/blog", adminBlogRouter);
 router.route("/blog", blogRouter);
 router.route("/email", emailPreferencesRouter);
+/* @info - Public before instructor: formsRouter ends in a token guard on "*". */
+router.route("/forms/public", formsPublicRouter);
+router.route("/forms", formsRouter);
 router.route("/admin", adminRouter);
 router.route("/communities", communityRouter);
 router.route("/courses", courseRouter);

@@ -27,7 +27,7 @@ const hostAllowed = (value: string): boolean => {
 	}
 };
 
-const coverImageUrl = z
+export const coverImageUrl = z
 	.string()
 	.trim()
 	.max(500)

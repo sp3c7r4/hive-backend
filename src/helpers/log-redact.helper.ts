@@ -53,7 +53,9 @@ export const redactLog = <T>(value: T, depth = 0): T => {
 	}
 	if (typeof value === "object") {
 		const out: Record<string, unknown> = {};
-		for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+		for (const [key, entry] of Object.entries(
+			value as Record<string, unknown>,
+		)) {
 			out[key] = SENSITIVE_KEYS.has(key.toLowerCase())
 				? REDACTED
 				: redactLog(entry, depth + 1);
@@ -61,4 +63,14 @@ export const redactLog = <T>(value: T, depth = 0): T => {
 		return out as T;
 	}
 	return value;
+};
+
+/**
+ * @info - An email address for a log line: first character and domain only ("z***@example.com").
+ * Enough to tell two jobs apart, not enough to identify the person.
+ */
+export const maskEmail = (value: unknown): string => {
+	if (typeof value !== "string" || !value.includes("@")) return "<none>";
+	const [local, domain] = value.split("@");
+	return `${(local ?? "").slice(0, 1)}***@${domain ?? ""}`;
 };

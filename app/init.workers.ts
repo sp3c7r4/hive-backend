@@ -9,9 +9,11 @@
 import { connectPostgresDB, getDb } from "@/db/postgres.db";
 import { CacheService } from "@/services/cache.service";
 import { BrowserEngine } from "@/services/engine/browser.engine";
+import { FormsPurgeQueueService } from "@/services/queues/forms-purge.queue.service";
 import { LiveRecordingQueueService } from "@/services/queues/live-recording.queue.service";
 import { CertificateWorkerService } from "@/services/workers/certificate.worker.service";
 import { EmailWorkerService } from "@/services/workers/email.worker.service";
+import { FormsPurgeWorkerService } from "@/services/workers/forms-purge.worker.service";
 import { GradingWorkerService } from "@/services/workers/grading.worker.service";
 import { LessonChunkWorkerService } from "@/services/workers/lesson-chunk.worker.service";
 import { LiveRecordingWorkerService } from "@/services/workers/live-recording.worker.service";
@@ -35,11 +37,14 @@ connectPostgresDB(async () => {
 	 * LibreOffice deck conversion, which no longer exists: the job is a Drive copy into
 	 * storage, all async I/O, and its worker takes one job at a time. */
 	MediaWorkerService.getInstance();
+	FormsPurgeWorkerService.getInstance();
 
 	// ── Repeating jobs ────────────────────────────────────
 	// The live recording poll (phase 5a): it is the only thing that flips a recording
 	// row to ready/failed, so it must be scheduled by the worker process itself.
 	await LiveRecordingQueueService.getInstance().startRepeatingJob();
+	/* @info - Hive Forms retention: hard-deletes forms 30 days after deletion. */
+	await FormsPurgeQueueService.getInstance().startRepeatingJob();
 
 	console.log("[Workers] All workers registered and listening.");
 });

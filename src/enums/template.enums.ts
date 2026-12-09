@@ -11,6 +11,8 @@ export enum EmailTemplates {
 	WITHDRAWAL_PROCESSED = "withdrawal-processed",
 	BLOG_PUBLISHED = "blog-published",
 	LIVE_SESSION_INVITE = "live-session-invite",
+	FORM_RESPONSE = "form-response",
+	FORM_EDIT_LINK = "form-edit-link",
 }
 
 export enum Templates {

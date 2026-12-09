@@ -7,6 +7,7 @@ export enum QueueNames {
 	GRADING = "hive-grading",
 	LIVE_RECORDING = "hive-live-recording",
 	MEDIA = "hive-media",
+	FORMS_PURGE = "hive-forms-purge",
 }
 
 export enum JobNames {
@@ -31,5 +32,7 @@ export enum EmailJobNames {
 	ASSIGNMENT_GRADED = "assignment-graded",
 	WITHDRAWAL_PROCESSED = "withdrawal-processed",
 	BLOG_PUBLISHED = "blog-published",
+	FORM_RESPONSE = "form-response",
+	FORM_EDIT_LINK = "form-edit-link",
 	LIVE_SESSION_INVITE = "live-session-invite",
 }
