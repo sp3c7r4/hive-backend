@@ -1,10 +1,11 @@
-import { and, eq, isNotNull, lt } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, lt } from "drizzle-orm";
 import { config } from "@/config";
 import { getDb } from "@/db/postgres.db";
 import { blogPosts } from "@/modules/blog/blog.model";
 import { communities } from "@/modules/communities/community.model";
 import { courses } from "@/modules/courses/course.model";
 import { StorageService } from "@/services/storage.service";
+import { FormFilesService } from "./forms.files.service";
 import { formResponses, forms } from "./forms.model";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -19,9 +20,18 @@ export const RETENTION_DAYS = 30;
 export const purgeForms = async (now = new Date()) => {
 	const cutoff = new Date(now.getTime() - RETENTION_DAYS * DAY);
 	const db = getDb();
+	const files = FormFilesService.getInstance();
+	/* @info - D17: a form's S3 objects go first. A form whose objects could not all be deleted
+	 * keeps its rows (the FK would drop the keys) and is tried again tomorrow. */
+	const due = await db
+		.select({ id: forms.id })
+		.from(forms)
+		.where(and(isNotNull(forms.deletedAt), lt(forms.deletedAt, cutoff)));
+	const ready: number[] = [];
+	for (const { id } of due) if (await files.purgeFormFiles(id)) ready.push(id);
 	const removed = await db
 		.delete(forms)
-		.where(and(isNotNull(forms.deletedAt), lt(forms.deletedAt, cutoff)))
+		.where(inArray(forms.id, ready.length ? ready : [-1]))
 		.returning({
 			id: forms.id,
 			ownerId: forms.ownerId,
@@ -65,7 +75,10 @@ export const purgeForms = async (now = new Date()) => {
 			),
 		)
 		.returning({ id: formResponses.id });
+	const swept = await files.sweep(now);
 	return {
+		filesSwept: swept.files,
+		filesFailed: swept.failed,
 		formsDeleted: removed.length,
 		coversDeleted,
 		ipHashesCleared: cleared.length,

@@ -80,5 +80,51 @@ export const formResponses = pgTable(
 	],
 );
 
+/* @info - File upload questions (spec 2026-12-10). status: pending (presigned, unverified), ready
+ * (verified, may be attached and linked), deleting (waiting for the S3 delete). */
+export const formFiles = pgTable(
+	TableNames.FORM_FILES,
+	{
+		id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
+		publicId: varchar("public_id", { length: 22 }).notNull(),
+		formId: integer("form_id")
+			.notNull()
+			.references(() => forms.id, { onDelete: "cascade" }),
+		ownerId: integer("owner_id")
+			.notNull()
+			.references(() => users.id, { onDelete: "cascade" }),
+		fieldId: varchar("field_id", { length: 12 }).notNull(),
+		responseId: integer("response_id").references(() => formResponses.id, {
+			onDelete: "set null",
+		}),
+		key: varchar("key", { length: 200 }).notNull(),
+		name: varchar("name", { length: 120 }).notNull(),
+		sizeBytes: integer("size_bytes").notNull(),
+		mime: varchar("mime", { length: 60 }).notNull(),
+		status: varchar("status", { length: 10 })
+			.notNull()
+			.$type<"pending" | "ready" | "deleting">()
+			.default("pending"),
+		createdAt: timestamp("created_at", { withTimezone: true })
+			.notNull()
+			.defaultNow(),
+		confirmedAt: timestamp("confirmed_at", { withTimezone: true }),
+	},
+	(table) => [
+		uniqueIndex("uq_form_files_public_id").on(table.publicId),
+		uniqueIndex("uq_form_files_key").on(table.key),
+		index("idx_form_files_form_status").on(table.formId, table.status),
+		index("idx_form_files_owner_status").on(table.ownerId, table.status),
+		index("idx_form_files_response").on(table.responseId),
+		index("idx_form_files_status_created").on(table.status, table.createdAt),
+		check(
+			"ck_form_files_status",
+			sql`${table.status} IN ('pending', 'ready', 'deleting')`,
+		),
+		check("ck_form_files_size", sql`${table.sizeBytes} BETWEEN 1 AND 5242880`),
+	],
+);
+
 export type Form = typeof forms.$inferSelect;
 export type FormResponse = typeof formResponses.$inferSelect;
+export type FormFile = typeof formFiles.$inferSelect;

@@ -1,5 +1,6 @@
 import { type Readable, Transform } from "node:stream";
 import {
+	CopyObjectCommand,
 	DeleteObjectCommand,
 	type DeleteObjectCommandOutput,
 	GetObjectCommand,
@@ -50,6 +51,11 @@ interface PresignedUploadParams {
 	contentType: string;
 	expiresIn?: number;
 	cacheControl?: string;
+	/** @info - Signed into the URL, so S3 refuses a body of any other length (forms files). */
+	contentLength?: number;
+	/** @info - The SDK leaves Content-Type unsigned by default, so a client may send any type. Set this
+	 * to pin it to `contentType` (forms files). Off for existing callers, whose behaviour must not change. */
+	signContentType?: boolean;
 }
 
 /** @info - The upload could not be read as an image. The caller answers 400:
@@ -70,6 +76,8 @@ interface PresignedDownloadParams {
 	/** @info - Set for a download: `attachment; filename="..."` becomes an overridable
 	 *  response header on the signed GET, so the object saves instead of streaming. */
 	responseContentDisposition?: string;
+	/** @info - Overrides the stored Content-Type on this signed GET (forms files: our verified type). */
+	responseContentType?: string;
 }
 
 export class StorageService {
@@ -207,6 +215,8 @@ export class StorageService {
 		contentType,
 		expiresIn = TTL.IN_AN_HOUR,
 		cacheControl,
+		contentLength,
+		signContentType,
 	}: PresignedUploadParams): Promise<{
 		url: string;
 		key: string;
@@ -217,8 +227,14 @@ export class StorageService {
 			Key: key,
 			ContentType: contentType,
 			...(cacheControl ? { CacheControl: cacheControl } : {}),
+			...(contentLength ? { ContentLength: contentLength } : {}),
 		});
-		const url = await getSignedUrl(this.client, command, { expiresIn });
+		const url = await getSignedUrl(this.client, command, {
+			expiresIn,
+			...(signContentType
+				? { signableHeaders: new Set(["content-type"]) }
+				: {}),
+		});
 		return { url, key, bucket: this.bucket };
 	};
 
@@ -227,12 +243,16 @@ export class StorageService {
 		expiresIn = TTL.IN_AN_HOUR,
 		bucket = this.bucket,
 		responseContentDisposition,
+		responseContentType,
 	}: PresignedDownloadParams): Promise<string> => {
 		const command = new GetObjectCommand({
 			Bucket: bucket,
 			Key: key,
 			...(responseContentDisposition
 				? { ResponseContentDisposition: responseContentDisposition }
+				: {}),
+			...(responseContentType
+				? { ResponseContentType: responseContentType }
 				: {}),
 		});
 		return getSignedUrl(this.client, command, { expiresIn });
@@ -260,6 +280,53 @@ export class StorageService {
 			Key: key,
 		});
 		return this.client.send(command);
+	};
+
+	/**
+	 * @info - Size and type of a stored object, or null when it is not there. The `exists` below
+	 * is always true (it tests the promise, not the result), so nothing new should use it.
+	 */
+	head = async (
+		key: string,
+	): Promise<{ size: number; contentType?: string } | null> => {
+		try {
+			const out = await this.client.send(
+				new HeadObjectCommand({ Bucket: this.bucket, Key: key }),
+			);
+			return { size: out.ContentLength ?? 0, contentType: out.ContentType };
+		} catch (err) {
+			const e = err as {
+				name?: string;
+				$metadata?: { httpStatusCode?: number };
+			};
+			if (e.name === "NotFound" || e.$metadata?.httpStatusCode === 404)
+				return null;
+			throw err;
+		}
+	};
+
+	/** @info - Server-side copy inside the bucket; the bytes are snapshotted at the moment of the copy. */
+	copy = async (fromKey: string, toKey: string): Promise<void> => {
+		const encoded = fromKey.split("/").map(encodeURIComponent).join("/");
+		await this.client.send(
+			new CopyObjectCommand({
+				Bucket: this.bucket,
+				Key: toKey,
+				CopySource: `${this.bucket}/${encoded}`,
+			}),
+		);
+	};
+
+	/** @info - The first bytes of an object, for the magic-byte check. */
+	getRange = async (key: string, bytes: number): Promise<Uint8Array> => {
+		const out = await this.client.send(
+			new GetObjectCommand({
+				Bucket: this.bucket,
+				Key: key,
+				Range: `bytes=0-${bytes - 1}`,
+			}),
+		);
+		return (await out.Body?.transformToByteArray()) ?? new Uint8Array();
 	};
 
 	exists = async (key: string): Promise<boolean> => {

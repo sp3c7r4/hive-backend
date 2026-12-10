@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { coverImageUrl } from "@/modules/blog/blog.schema";
-import { FIELD_TYPES } from "./forms.types";
+import { ALLOWED_MIMES, FILE_KINDS } from "./forms.files";
+import { FIELD_TYPES, LIMITS } from "./forms.types";
 
 export const createFormSchema = z.object({
 	title: z.string().trim().min(1).max(200),
@@ -19,6 +20,12 @@ const fieldSchema = z.object({
 	required: z.boolean().default(false),
 	options: z.array(optionSchema).max(60).optional(),
 	allowOther: z.boolean().optional(),
+	files: z
+		.object({
+			kinds: z.array(z.enum(FILE_KINDS)).max(2),
+			max: z.number().int(),
+		})
+		.optional(),
 	scale: z
 		.object({
 			min: z.number().int(),
@@ -79,4 +86,13 @@ export const editSaveSchema = z.object({
 export const listResponsesSchema = z.object({
 	page: z.coerce.number().int().min(1).default(1),
 	limit: z.coerce.number().int().min(1).max(100).default(25),
+});
+
+/* @info - File upload presign (spec 2026-12-10). The name is only a label; the type is checked
+ * against the question's kinds in the service, and verified against the bytes at confirm. */
+export const presignFileSchema = z.object({
+	fieldId: z.string().regex(/^[a-z0-9]{12}$/),
+	name: z.string().min(1).max(255),
+	size: z.number().int().min(1).max(LIMITS.fileBytes),
+	type: z.enum(ALLOWED_MIMES),
 });

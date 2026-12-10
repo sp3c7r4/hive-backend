@@ -10,6 +10,7 @@ import {
 	editReadSchema,
 	editSaveSchema,
 	listResponsesSchema,
+	presignFileSchema,
 	submitResponseSchema,
 	updateFormSchema,
 } from "./forms.schema";
@@ -45,6 +46,24 @@ formsPublicRouter.post(
 	zod.validate.bodyQuiet(submitResponseSchema),
 	controller.submit,
 );
+/* @info - Spec 2026-12-10: file upload question. Slug is the capability; a file id is 128 random bits.
+ * Presign carries a file name, so it uses the quiet validator like the other respondent routes. */
+formsPublicRouter.post(
+	"/:slug/files/presign",
+	bodyLimit({
+		maxSize: LIMITS.presignBodyBytes,
+		onError: (c) =>
+			sendErrorResponse(
+				c,
+				{ message: "That request is too large." },
+				StatusCodes.REQUEST_TOO_LONG,
+			),
+	}),
+	zod.validate.bodyQuiet(presignFileSchema),
+	controller.presignFile,
+);
+formsPublicRouter.post("/:slug/files/:fileId/confirm", controller.confirmFile);
+formsPublicRouter.delete("/:slug/files/:fileId", controller.discardFile);
 /* @info - D19 edit response. POST reads and PUT saves; both carry the token in the body. */
 formsPublicRouter.post(
 	"/:slug/edit",
@@ -75,6 +94,8 @@ formsRouter.use("*", jwt.validateToken, requireInstructor);
 formsRouter.get("/", controller.list);
 formsRouter.post("/", zod.validate.body(createFormSchema), controller.create);
 /* @info - Specific paths before "/:id" so nothing is read as an id. */
+/* @info - Spec 2026-12-10 D10: owner-only signed link; the file id is not a form id. */
+formsRouter.get("/files/:fileId/link", controller.fileLink);
 formsRouter.post("/:id/duplicate", controller.duplicate);
 formsRouter.post("/:id/publish", controller.publish);
 formsRouter.post("/:id/unpublish", controller.unpublish);

@@ -51,4 +51,5 @@ export enum TableNames {
 	AI_GRADING_LOGS = "ai_grading_logs",
 	FORMS = "forms",
 	FORM_RESPONSES = "form_responses",
+	FORM_FILES = "form_files",
 }

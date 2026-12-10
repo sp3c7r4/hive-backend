@@ -11,6 +11,7 @@ export const FIELD_TYPES = [
 	"date",
 	"email",
 	"phone",
+	"file_upload",
 ] as const;
 export type FieldType = (typeof FIELD_TYPES)[number];
 
@@ -41,6 +42,8 @@ export interface FormField {
 	options?: FormOption[];
 	allowOther?: boolean;
 	scale?: { min: number; max: number; minLabel?: string; maxLabel?: string };
+	/** @info - file_upload only. Config applies to new submits; old answers stay as stored. */
+	files?: { kinds: ("pdf" | "image")[]; max: number };
 }
 
 export interface FormSection {
@@ -62,7 +65,8 @@ export type AnswerValue =
 	| number
 	| { id: string }
 	| { other: string }
-	| { ids: string[]; other?: string };
+	| { ids: string[]; other?: string }
+	| { files: { id: string; name?: string; size?: number; type?: string }[] };
 
 export type Answers = Record<string, AnswerValue>;
 
@@ -88,6 +92,21 @@ export const LIMITS = {
 	perIpPerFormPerHour: 100,
 	perIpPerHour: 300,
 	instantEmailsPerHour: 10,
+	/* @info - File upload question (spec 2026-12-10). */
+	fileBytes: 5 * 1024 * 1024,
+	responseFileBytes: 15 * 1024 * 1024,
+	formFileBytes: 500 * 1024 * 1024,
+	ownerFileBytes: 5 * 1024 * 1024 * 1024,
+	maxFilesPerField: 5,
+	filePresignsPerFormPerHour: 300,
+	pendingFilesPerForm: 500,
+	presignSeconds: 300,
+	linkSeconds: 300,
+	confirmWindowMinutes: 15,
+	/* @info - A presigned PUT outlives its row by this much; see dispose() in forms.files.service.ts. */
+	stagingGraceSeconds: 60,
+	unattachedHours: 24,
+	presignBodyBytes: 4 * 1024,
 } as const;
 
 /**

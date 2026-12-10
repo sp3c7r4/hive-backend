@@ -2,6 +2,7 @@ import {
 	throwBadRequestError,
 	throwConflictError,
 } from "@/helpers/errors/throw-errors";
+import { FILE_KINDS } from "./forms.files";
 import { FormMessages } from "./forms.message";
 import {
 	CHOICE_TYPES,
@@ -123,6 +124,22 @@ export const reconcileDefinition = (
 					...(raw.scale?.minLabel ? { minLabel: raw.scale.minLabel } : {}),
 					...(raw.scale?.maxLabel ? { maxLabel: raw.scale.maxLabel } : {}),
 				};
+			}
+			if (raw.type === "file_upload") {
+				const kinds = raw.files?.kinds ?? [];
+				const max = raw.files?.max;
+				if (
+					kinds.length === 0 ||
+					new Set(kinds).size !== kinds.length ||
+					!kinds.every((k) => (FILE_KINDS as readonly string[]).includes(k)) ||
+					!Number.isInteger(max) ||
+					(max as number) < 1 ||
+					(max as number) > LIMITS.maxFilesPerField
+				)
+					throwBadRequestError(
+						`A file question needs at least one file type and 1 to ${LIMITS.maxFilesPerField} files.`,
+					);
+				field.files = { kinds, max: max as number };
 			}
 			return field;
 		});

@@ -1,3 +1,4 @@
+import { config } from "@/config";
 import type { Form } from "./forms.model";
 import type { Answers, FormField } from "./forms.types";
 
@@ -16,6 +17,14 @@ export const answerText = (field: FormField, answers: Answers): string => {
 		return o ? (o.archived ? `${o.label} (removed)` : o.label) : id;
 	};
 	if (typeof v === "string" || typeof v === "number") return String(v);
+	/* @info - D11: each file is its name and a link to the owner-only page that signs a fresh URL. */
+	if ("files" in v)
+		return v.files
+			.map(
+				(f) =>
+					`${f.name ?? "file"}: ${config.siteUrl}/dashboard/forms/files/${f.id}`,
+			)
+			.join(" | ");
 	if ("ids" in v)
 		return [
 			...v.ids.map(label),
@@ -108,6 +117,16 @@ export const buildSummary = (form: Form, rows: { answers: Answers }[]) => {
 						: null,
 					distribution: dist,
 				};
+			}
+			if (f.type === "file_upload") {
+				const files = answered.reduce((n, r) => {
+					const v = r.answers[f.id];
+					return (
+						n +
+						(v && typeof v === "object" && "files" in v ? v.files.length : 0)
+					);
+				}, 0);
+				return { ...base, files };
 			}
 			return base;
 		}),

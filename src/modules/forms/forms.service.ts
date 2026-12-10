@@ -23,6 +23,7 @@ import {
 	reconcileDefinition,
 	shapeChanges,
 } from "./forms.definition";
+import { FormFilesService } from "./forms.files.service";
 import { FormFieldErrors, FormMessages } from "./forms.message";
 import { type Form, formResponses, forms } from "./forms.model";
 import { type Answers, type FormDefinition, LIMITS } from "./forms.types";
@@ -104,6 +105,7 @@ export class FormsService {
 		return this.instance;
 	}
 	private constructor() {}
+	private files = FormFilesService.getInstance();
 
 	/* ------------------------------ owner side ------------------------------ */
 
@@ -368,6 +370,7 @@ export class FormsService {
 	async deleteResponse(ownerId: number, id: number, responseId: number) {
 		await this.mustOwn(ownerId, id);
 		await getDb().transaction(async (tx) => {
+			await this.files.markResponses(tx, id, responseId);
 			const gone = await tx
 				.delete(formResponses)
 				.where(
@@ -383,17 +386,20 @@ export class FormsService {
 				})
 				.where(eq(forms.id, id));
 		});
+		void this.files.flushDeleting(id).catch(() => {});
 	}
 
 	async deleteAllResponses(ownerId: number, id: number) {
 		await this.mustOwn(ownerId, id);
 		await getDb().transaction(async (tx) => {
+			await this.files.markResponses(tx, id);
 			await tx.delete(formResponses).where(eq(formResponses.formId, id));
 			await tx
 				.update(forms)
 				.set({ responseCount: 0, lastResponseAt: null })
 				.where(eq(forms.id, id));
 		});
+		void this.files.flushDeleting(id).catch(() => {});
 	}
 
 	/* -------------------------------- public side -------------------------------- */
@@ -438,6 +444,40 @@ export class FormsService {
 		if (n === 1) await redis.expire(key, ttlSeconds);
 		return n <= limit;
 	};
+
+	/* ------------------------------- file uploads ------------------------------- */
+
+	/** @info - Spec 2026-12-10 D12: one limit, per form per IP hash, counted on presign only
+	 * (confirm and delete need a presigned id, so they are bounded by it). */
+	async presignFile(
+		slug: string,
+		ip: string,
+		body: { fieldId: string; name: string; size: number; type: string },
+	) {
+		const form = await this.findPublished(slug);
+		if (
+			!(await this.hit(
+				`forms:rl:file:${form.id}:${this.hashIp(ip)}`,
+				LIMITS.filePresignsPerFormPerHour,
+				3600,
+			))
+		)
+			throwRateLimitError(FormMessages.TOO_MANY_UPLOADS);
+		this.assertOpen(form);
+		const out = await this.files.presign(form, body);
+		if (!out) throwRateLimitError(FormMessages.TOO_MANY_UPLOADS);
+		return out;
+	}
+
+	async confirmFile(slug: string, fileId: string) {
+		const form = await this.findPublished(slug);
+		return this.files.confirm(form, fileId, () => this.assertOpen(form));
+	}
+
+	async discardFile(slug: string, fileId: string) {
+		const form = await this.findPublished(slug);
+		await this.files.discard(form, fileId);
+	}
 
 	async submit(
 		slug: string,
@@ -500,6 +540,30 @@ export class FormsService {
 					throw new FormFieldErrors(checked.errors);
 				}
 
+				/* @info - A replay of the same attempt is answered before files are looked at: they are
+				 * attached to the first response by now, and a retry must stay a success. */
+				const [again] = await tx
+					.select({ id: formResponses.id })
+					.from(formResponses)
+					.where(
+						and(
+							eq(formResponses.formId, form.id),
+							eq(formResponses.idempotencyKey, body.idempotencyKey),
+						),
+					)
+					.limit(1);
+				if (again) return { responseId: null, answers: checked.answers };
+
+				/* @info - D9, D14: file answers are rewritten from the database here, inside the lock. */
+				const resolved = await this.files.resolve(
+					tx,
+					locked!.definition,
+					form.id,
+					checked.answers,
+					null,
+				);
+				checked.answers = resolved.answers;
+
 				const inserted = await tx
 					.insert(formResponses)
 					.values({
@@ -520,6 +584,7 @@ export class FormsService {
 				/* @info - A replay of the same attempt: no second row, no second count, same success. */
 				if (inserted.length === 0)
 					return { responseId: null, answers: checked.answers };
+				await this.files.attach(tx, inserted[0]!.id, resolved.attach);
 
 				await tx
 					.update(forms)
@@ -660,6 +725,22 @@ export class FormsService {
 					throw new FormFieldErrors(checked.errors);
 				}
 
+				const resolved = await this.files.resolve(
+					tx,
+					locked!.definition,
+					form.id,
+					checked.answers,
+					row.id,
+				);
+				checked.answers = resolved.answers;
+				await this.files.attach(tx, row.id, resolved.attach);
+				await this.files.dropMissing(
+					tx,
+					row.id,
+					locked!.definition,
+					checked.answers,
+				);
+
 				/* @info - Answers to questions the instructor has since removed are not the
 				 * respondent's to drop: they stay, and only the active questions are replaced. */
 				const active = new Set(
@@ -682,6 +763,7 @@ export class FormsService {
 				return checked.answers;
 			}),
 		);
+		void this.files.flushDeleting(form.id).catch(() => {});
 		this.outcome("edit-save", form.id, Object.keys(answers).length, "saved");
 		return {
 			saved: true,

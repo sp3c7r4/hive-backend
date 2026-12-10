@@ -11,6 +11,7 @@ const stripHtml = (s: string) => s.replace(/<[^>]*>/g, "").trim();
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE = /^[0-9+()\-\s]{5,30}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const PUBLIC_ID = /^[A-Za-z0-9_-]{22}$/;
 
 const validDate = (s: string) => {
 	if (!DATE.test(s)) return false;
@@ -28,7 +29,8 @@ const isEmpty = (v: unknown) =>
 	(isObject(v) &&
 		!("id" in v && v.id) &&
 		!("other" in v && v.other) &&
-		!(Array.isArray(v.ids) && v.ids.length > 0));
+		!(Array.isArray(v.ids) && v.ids.length > 0) &&
+		!(Array.isArray(v.files) && v.files.length > 0));
 
 /**
  * @info - Checks a submit against the form as it is now, but judged from the respondent's own
@@ -141,6 +143,18 @@ const parseValue = (
 			}
 			if (ids.length === 0 && !other) return null;
 			return { ids: ids as string[], ...(other ? { other } : {}) };
+		}
+		case "file_upload": {
+			/* @info - Only ids are read. name, size and type are filled from the database in the
+			 * response transaction (D9); this checks shape and count. */
+			if (!isObject(value) || !Array.isArray(value.files)) return null;
+			const max = field.files?.max ?? 1;
+			const ids = value.files.map((f) => (isObject(f) ? f.id : undefined));
+			if (ids.length === 0 || ids.length > max) return null;
+			if (!ids.every((i) => typeof i === "string" && PUBLIC_ID.test(i)))
+				return null;
+			if (new Set(ids).size !== ids.length) return null;
+			return { files: (ids as string[]).map((id) => ({ id })) };
 		}
 		default:
 			return null;

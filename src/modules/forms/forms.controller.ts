@@ -3,6 +3,7 @@ import { StatusCodes } from "http-status-codes";
 import { sendErrorResponse, sendSuccessResponse } from "@/helpers";
 import { clientIp } from "@/helpers/client-ip.helper";
 import { buildCsv, buildSummary } from "./forms.export";
+import { FormFilesService } from "./forms.files.service";
 import { FormFieldErrors } from "./forms.message";
 import { FormsService } from "./forms.service";
 
@@ -20,6 +21,7 @@ export class FormsController {
 		return this.instance;
 	}
 	private service = FormsService.getInstance();
+	private files = FormFilesService.getInstance();
 	private constructor() {}
 
 	/* Owner */
@@ -131,6 +133,49 @@ export class FormsController {
 			throw error;
 		}
 	};
+
+	presignFile = async (c: Context) => {
+		try {
+			return sendSuccessResponse(
+				c,
+				await this.service.presignFile(
+					c.req.param("slug")!,
+					clientIp(c),
+					validBody(c),
+				),
+				StatusCodes.CREATED,
+			);
+		} catch (error) {
+			if (error instanceof FormFieldErrors)
+				return sendErrorResponse(c, error.fields, StatusCodes.BAD_REQUEST);
+			throw error;
+		}
+	};
+
+	confirmFile = async (c: Context) =>
+		sendSuccessResponse(
+			c,
+			await this.service.confirmFile(
+				c.req.param("slug")!,
+				c.req.param("fileId")!,
+			),
+		);
+
+	discardFile = async (c: Context) => {
+		await this.service.discardFile(
+			c.req.param("slug")!,
+			c.req.param("fileId")!,
+		);
+		return sendSuccessResponse(c, { deleted: true });
+	};
+
+	/* Owner file link (spec 2026-12-10 D10) */
+
+	fileLink = async (c: Context) =>
+		sendSuccessResponse(
+			c,
+			await this.files.ownerLink(ownerId(c), c.req.param("fileId")!),
+		);
 
 	editRead = async (c: Context) => {
 		const body = validBody<{ token: string }>(c);
