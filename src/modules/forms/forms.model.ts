@@ -38,6 +38,8 @@ export const forms = pgTable(
 		responseCount: integer("response_count").notNull().default(0),
 		lastResponseAt: timestamp("last_response_at", { withTimezone: true }),
 		notifyOwner: boolean("notify_owner").notNull().default(true),
+		/* @info - Interactive mode (spec 2026-12-10): one question per screen on the public form. */
+		interactive: boolean("interactive").notNull().default(false),
 		deletedAt: timestamp("deleted_at", { withTimezone: true }),
 		...timestamps,
 	},

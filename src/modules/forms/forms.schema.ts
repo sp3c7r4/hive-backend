@@ -60,6 +60,8 @@ export const updateFormSchema = z.object({
 	closesAt: z.string().datetime().nullable().optional(),
 	confirmationMessage: z.string().max(1000).nullable().optional(),
 	notifyOwner: z.boolean().optional(),
+	/* @info - Interactive mode (spec 2026-12-10). Absent means leave it alone. */
+	interactive: z.boolean().optional(),
 	definition: definitionSchema.optional(),
 });
 

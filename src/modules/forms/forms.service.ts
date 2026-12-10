@@ -81,6 +81,7 @@ const toDetail = (f: Form) => ({
 	...toCard(f),
 	confirmationMessage: f.confirmationMessage,
 	notifyOwner: f.notifyOwner,
+	interactive: f.interactive,
 	version: f.version,
 	definition: f.definition,
 	createdAt: f.createdAt,
@@ -191,6 +192,7 @@ export class FormsService {
 			description: source.description,
 			coverImageUrl: source.coverImageUrl,
 			confirmationMessage: source.confirmationMessage,
+			interactive: source.interactive,
 			definition,
 		});
 		return toDetail(row);
@@ -220,6 +222,7 @@ export class FormsService {
 			closesAt?: string | null;
 			confirmationMessage?: string | null;
 			notifyOwner?: boolean;
+			interactive?: boolean;
 			definition?: FormDefinition;
 		},
 	) {
@@ -251,6 +254,7 @@ export class FormsService {
 				if (data.confirmationMessage !== undefined)
 					set.confirmationMessage = data.confirmationMessage;
 				if (data.notifyOwner !== undefined) set.notifyOwner = data.notifyOwner;
+				if (data.interactive !== undefined) set.interactive = data.interactive;
 				if (data.definition)
 					set.definition = reconcileDefinition(
 						existing!.definition,
@@ -427,6 +431,7 @@ export class FormsService {
 			description: f.description,
 			coverImageUrl: f.coverImageUrl,
 			version: f.version,
+			interactive: f.interactive,
 			state: stateOf(f),
 			definition: publicDefinition(f.definition),
 		};
