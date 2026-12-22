@@ -52,4 +52,6 @@ export enum TableNames {
 	FORMS = "forms",
 	FORM_RESPONSES = "form_responses",
 	FORM_FILES = "form_files",
+	MAIL_MESSAGES = "mail_messages",
+	MAIL_RECIPIENTS = "mail_recipients",
 }

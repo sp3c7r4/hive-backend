@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { csvCell } from "@/modules/communities/community-export.service";
+import { csvCell } from "@/helpers/csv.helper";
 
 describe("csvCell formula guard", () => {
 	it.each(["=1+1", "+1", "-1", "@SUM(A1)", "\tcmd", "\rcmd"])(

@@ -2,6 +2,7 @@ import type { Job } from "bullmq";
 import { IdempotentWorkerService } from "@/bases";
 import { QueueNames } from "@/enums";
 import { maskEmail } from "@/helpers/log-redact.helper";
+import { markMailRecipient } from "@/modules/mail/mail.tracking";
 import { EmailService } from "@/services/mail.service";
 import { logger } from "@/utils";
 
@@ -23,6 +24,8 @@ interface EmailJobData {
 	template: string;
 	locals: Record<string, any>;
 	identifier?: string;
+	fromName?: string;
+	track?: { recipientId: number };
 	idempotencyKey?: string;
 }
 
@@ -63,7 +66,10 @@ export class EmailWorkerService extends IdempotentWorkerService<EmailJobData> {
 				message: message as never,
 				template,
 				locals,
+				fromName: job.data.fromName,
 			});
+			if (job.data.track)
+				await markMailRecipient(job.data.track.recipientId, "sent");
 
 			logger.info(`Email job ${job.id} processed successfully`);
 		} catch (error: any) {
@@ -72,6 +78,13 @@ export class EmailWorkerService extends IdempotentWorkerService<EmailJobData> {
 				stack: error.stack,
 				recipient: maskEmail(job.data?.message?.to),
 			});
+			/* @info - Hive Mail: only the last attempt marks the row failed, with a fixed phrase. */
+			if (job.data?.track && job.attemptsMade + 1 >= (job.opts?.attempts ?? 1))
+				await markMailRecipient(
+					job.data.track.recipientId,
+					"failed",
+					"Could not be sent",
+				);
 			throw error;
 		}
 	}

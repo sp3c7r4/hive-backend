@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{subject}}</title>
+  <style>
+    body { margin: 0; padding: 0; background-color: #f5f3f0; font-family: 'Google Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+    .email-container { max-width: 600px; margin: 0 auto; background: #ffffff; border-radius: 12px; border: 1px solid #e8e3db; }
+    .header { padding: 24px 36px 14px; border-bottom: 1px solid #f0ece4; }
+    .logo { display: inline-block; width: 48px; height: 48px; border: 0; border-radius: 8px; }
+    .from { margin-top: 10px; font-size: 13px; color: #8a7660; }
+    .body { padding: 24px 36px 28px; font-size: 16px; line-height: 1.6; color: #2C1A04; }
+    .body h1, .body h2, .body h3 { font-family: Georgia, 'Times New Roman', serif; font-weight: 500; line-height: 1.25; }
+    .body a { color: #8A5A07; }
+    .body table { border-collapse: collapse; }
+    .body td, .body th { border: 1px solid #e8e3db; padding: 6px 10px; }
+    .note { padding: 0 36px 22px; font-size: 13px; color: #5a4a36; }
+    .footer { padding: 20px 36px 28px; border-top: 1px solid #f0ece4; font-size: 12px; line-height: 1.6; color: #8a7660; }
+    .footer a { color: #8A5A07; text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <div style="padding: 24px 16px;">
+    <div class="email-container">
+      <div class="header">
+        <img class="logo" src="https://cdn.tryhive.app/assets/logos/logo.png" width="48" height="48" alt="Hive" style="border-radius:8px;" />
+        <div class="from">{{senderName}} sent this to {{audienceLabel}}</div>
+      </div>
+      <div class="body">{{{bodyHtml}}}</div>
+      <div class="note">You cannot reply to this email. To follow up with {{senderName}}, send them a direct message in Hive.</div>
+      <div class="footer">
+        You are getting this because you are part of {{audienceLabel}} on Hive.
+        <a href="{{unsubscribeUrl}}">Unsubscribe</a> from emails like this one.
+        <br />
+        Hive, built for teaching and learning in community.
+      </div>
+    </div>
+  </div>
+</body>
+</html>

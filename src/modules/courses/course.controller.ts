@@ -1,7 +1,9 @@
 import type { Context } from "hono";
 import { StatusCodes } from "http-status-codes";
 import { sendSuccessResponse } from "@/helpers";
+import { throwBadRequestError } from "@/helpers/errors/throw-errors";
 import { formDataToObject } from "@/helpers/middleware";
+import { contentDispositionFor } from "@/modules/forms/forms.files";
 import {
 	CourseMessages,
 	LessonMessages,
@@ -275,6 +277,24 @@ export class CourseController {
 		return sendSuccessResponse(c, {
 			message: CourseMessages.LEADERBOARD_FETCHED,
 			data,
+		});
+	};
+
+	/** @info - Instructor-only CSV of the leaderboard; `?moduleId=` narrows it to one module. */
+	leaderboardExport = async (c: Context) => {
+		const raw = c.req.query("moduleId");
+		const moduleId = raw === undefined ? undefined : Number(raw);
+		if (moduleId !== undefined && !Number.isInteger(moduleId)) {
+			throwBadRequestError("moduleId must be a number");
+		}
+		const { csv, fileName } = await this.service.leaderboardCsv(
+			c.get("authData"),
+			Number(c.req.param("courseId")),
+			moduleId,
+		);
+		return c.body(csv, StatusCodes.OK, {
+			"Content-Type": "text/csv; charset=utf-8",
+			"Content-Disposition": contentDispositionFor(fileName),
 		});
 	};
 

@@ -35,4 +35,5 @@ export enum EmailJobNames {
 	FORM_RESPONSE = "form-response",
 	FORM_EDIT_LINK = "form-edit-link",
 	LIVE_SESSION_INVITE = "live-session-invite",
+	INSTRUCTOR_MESSAGE = "instructor-message",
 }

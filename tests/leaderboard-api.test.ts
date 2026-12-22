@@ -497,7 +497,12 @@ describe("GET /courses/:courseId/leaderboard — the board", () => {
 		const data = (await bodyOf(res)).data.data;
 		/* @info - `modules` is empty too: this fixture course has one module and it
 		 * holds no assessment lesson at all, so D3 gives it no card. */
-		expect(data).toEqual({ assessments: [], rows: [], unranked: [], modules: [] });
+		expect(data).toEqual({
+			assessments: [],
+			rows: [],
+			unranked: [],
+			modules: [],
+		});
 	});
 
 	it("does not count a quiz lesson", async () => {
@@ -736,5 +741,56 @@ describe("GET /courses/:courseId/leaderboard — the module view", () => {
 			rows: [],
 			unranked: [],
 		});
+	});
+});
+
+describe("GET /courses/:courseId/leaderboard/export", () => {
+	const exp = (as: string | null, course: number, query = "") =>
+		app.request(`/api/v1/courses/${course}/leaderboard/export${query}`, {
+			headers: as ? { Authorization: `Bearer ${tokens[as]}` } : {},
+		});
+
+	it("owner gets a CSV named after the course, rows matching the JSON board", async () => {
+		const res = await exp(OWNER_AUTH, courseId);
+		expect(res.status).toBe(200);
+		expect(res.headers.get("content-type")).toContain("text/csv");
+		expect(res.headers.get("content-disposition")).toContain(
+			"-leaderboard.csv",
+		);
+		const lines = (await res.text()).trim().split("\r\n");
+		expect(lines[0]).toBe(
+			"Status,Rank,Name,Email,Average %,Assessments done,Assessments total,Total time (seconds),Reason",
+		);
+		expect(lines[1]).toBe(`Ranked,1,Stu T.,${STUDENT_EMAIL},75,2,2,1800,`);
+		expect(lines[2]).toContain(`Unranked,,Ada T.,${STUDENT2_EMAIL}`);
+		expect(lines[2]).toContain("Partly done");
+		expect(lines).toHaveLength(3);
+	});
+
+	it("moduleId narrows the file to that module", async () => {
+		const res = await exp(
+			OWNER_AUTH,
+			modulesCourseId,
+			`?moduleId=${weekOneModule}`,
+		);
+		expect(res.status).toBe(200);
+		expect((await res.text()).trim().split("\r\n")[0]).toContain("Status");
+	});
+
+	it("404 for a module of another course", async () => {
+		expect(
+			(await exp(OWNER_AUTH, courseId, `?moduleId=${weekOneModule}`)).status,
+		).toBe(404);
+	});
+
+	it("400 for a bad moduleId", async () => {
+		expect((await exp(OWNER_AUTH, courseId, "?moduleId=abc")).status).toBe(400);
+	});
+
+	it("403 for another instructor and for a student, 404 unknown, 401 no token", async () => {
+		expect((await exp(OTHER_AUTH, courseId)).status).toBe(403);
+		expect((await exp(STUDENT_AUTH, courseId)).status).toBe(403);
+		expect((await exp(OWNER_AUTH, 999999999)).status).toBe(404);
+		expect((await exp(null, courseId)).status).toBe(401);
 	});
 });

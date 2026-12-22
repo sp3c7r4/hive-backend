@@ -120,7 +120,9 @@ export class EmailService {
 		const params: Record<string, any> = {
 			from: options.identifier
 				? { name: "Hive", address: `${options.identifier}@${this.domain}` }
-				: this.sender,
+				: options.fromName
+					? { name: options.fromName, address: this.sender.address }
+					: this.sender,
 			to: options.message.to,
 			subject: options.message.subject,
 			cc: options.message?.cc,

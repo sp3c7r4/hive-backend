@@ -84,6 +84,12 @@ courseRouter.get(
 	controller.leaderboard,
 );
 
+courseRouter.get(
+	"/:courseId/leaderboard/export",
+	requireInstructor,
+	controller.leaderboardExport,
+);
+
 courseRouter.get("/:courseId/modules", controller.listModules);
 courseRouter.post(
 	"/:courseId/modules",

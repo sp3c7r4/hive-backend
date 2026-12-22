@@ -3,6 +3,8 @@ export const CourseMessages = {
 	DELETED: "Course deleted",
 	CREATED: "Course created",
 	LEADERBOARD_FETCHED: "Leaderboard fetched successfully",
+	LEADERBOARD_TOO_MANY:
+		"This leaderboard has more than 10,000 students. Export one module at a time.",
 };
 
 export const ModuleMessages = {

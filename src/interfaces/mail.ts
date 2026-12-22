@@ -38,6 +38,8 @@ export interface EmailOptions<T = any> {
 	 * The identifier for the email, used for tracking and logging purposes
 	 * E.g. notification, review, password-reset, etc.
 	 */
+	/** Display name in the From line (Hive Mail: "<Instructor> via Hive"). */
+	fromName?: string;
 	identifier?: "notification" | "review" | "password-reset" | string;
 	/**
 	 * Body mode "html" | "text"

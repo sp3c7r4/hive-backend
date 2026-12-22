@@ -12,6 +12,7 @@ import { RelationalRepository } from "@/bases";
 import { getDb } from "@/db/postgres.db";
 import { LessonMeetingType, LessonType, UserRole } from "@/enums";
 import { withPresignedUrl, withTransaction } from "@/helpers";
+import { exportFileName } from "@/helpers/csv.helper";
 import {
 	throwBadRequestError,
 	throwConflictError,
@@ -27,6 +28,7 @@ import {
 	type LeaderboardStudent,
 	rankLeaderboard,
 } from "@/modules/assessments/leaderboard";
+import { leaderboardToCsv } from "@/modules/assessments/leaderboard-csv";
 import { communities } from "@/modules/communities/community.model";
 import { assertPublishTarget } from "@/modules/communities/community-publish-target";
 import {
@@ -407,6 +409,47 @@ export class CourseService {
 			assessments,
 			...rankLeaderboard({ assessments, students }),
 			modules: withModuleBoards(students),
+		};
+	};
+
+	/**
+	 * @info - The leaderboard as a CSV (course, or one module when `moduleId` is given).
+	 * Built from `leaderboard()` so the file can never disagree with the screen;
+	 * emails are read here because the screen's rows carry only a short name.
+	 */
+	leaderboardCsv = async (
+		authData: IAuthData,
+		courseId: number,
+		moduleId?: number,
+	) => {
+		const course = await this.assertOwnedCourse(courseId, authData);
+		const full = await this.leaderboard(authData, courseId);
+		let board: { rows: any[]; unranked: any[] } = full;
+		if (moduleId !== undefined) {
+			const card = full.modules.find((m) => m.moduleId === moduleId);
+			if (!card) return throwNotFoundError(ModuleMessages.NOT_FOUND) as never;
+			board = card;
+		}
+		const ids = [...board.rows, ...board.unranked].map(
+			(r) => r.userId as number,
+		);
+		if (ids.length > 10_000)
+			throwBadRequestError(CourseMessages.LEADERBOARD_TOO_MANY);
+		const emailRows = ids.length
+			? await getDb()
+					.select({ id: users.id, email: users.email })
+					.from(users)
+					.where(inArray(users.id, ids))
+			: [];
+		return {
+			csv: leaderboardToCsv(
+				board as any,
+				new Map(emailRows.map((u) => [u.id, u.email as string])),
+			),
+			fileName: exportFileName(
+				(course as { title?: string }).title ?? "course",
+				"leaderboard",
+			),
 		};
 	};
 

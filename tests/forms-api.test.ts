@@ -496,6 +496,19 @@ describe("forms api", () => {
 			const csv = (await call("GET", `/forms/${id}/export`, "a")).text;
 			expect(csv).toContain("B (removed)");
 		});
+
+		it("downloads as the form title, hyphenated, not the slug", async () => {
+			const { id, slug } = await makeForm([textField(1)]);
+			const res = await app.request(`/api/v1/forms/${id}/export`, {
+				headers: {
+					Authorization: `Bearer ${tokens.a}`,
+					"x-forwarded-for": freshIp(),
+				},
+			});
+			const disposition = res.headers.get("content-disposition") ?? "";
+			expect(disposition).toContain('filename="Test-form-responses.csv"');
+			expect(disposition).not.toContain(slug);
+		});
 	});
 
 	describe("responses", () => {

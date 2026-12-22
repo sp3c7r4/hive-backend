@@ -1,6 +1,7 @@
 import { and, count, eq, ne, sql } from "drizzle-orm";
 import { getDb } from "@/db/postgres.db";
 import { LessonStatus } from "@/enums";
+import { toCsv as csv } from "@/helpers/csv.helper";
 import {
 	throwBadRequestError,
 	throwConflictError,
@@ -18,27 +19,6 @@ export const CommunityExportMessages = {
 	TOO_MANY_ROWS:
 		"This community has more than 10,000 rows. Export it in smaller batches by status.",
 };
-
-/** @info - A cell starting with these is a formula to Excel and Sheets. */
-const FORMULA_START = /^[=+\-@\t\r]/;
-
-/**
- * @info - Two rules, both learned the hard way with exports:
- * 1. Quote a cell holding a comma, a quote or a newline, doubling inner quotes,
- *    or the reader sees the wrong number of columns.
- * 2. Prefix a leading `=`, `+`, `-` or `@` with an apostrophe so the spreadsheet
- *    shows text instead of running it.
- */
-export const csvCell = (value: string | number | null | undefined) => {
-	const text = value == null ? "" : String(value);
-	const safe = FORMULA_START.test(text) ? `'${text}` : text;
-	return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
-};
-
-const csv = (header: string[], rows: (string | number | null)[][]) =>
-	[header.join(","), ...rows.map((row) => row.map(csvCell).join(",")), ""].join(
-		"\r\n",
-	);
 
 const MAX_ROWS = 10_000;
 

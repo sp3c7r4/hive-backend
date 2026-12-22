@@ -2,7 +2,9 @@ import type { Context } from "hono";
 import { StatusCodes } from "http-status-codes";
 import { sendErrorResponse, sendSuccessResponse } from "@/helpers";
 import { clientIp } from "@/helpers/client-ip.helper";
+import { exportFileName } from "@/helpers/csv.helper";
 import { buildCsv, buildSummary } from "./forms.export";
+import { contentDispositionFor } from "./forms.files";
 import { FormFilesService } from "./forms.files.service";
 import { FormFieldErrors } from "./forms.message";
 import { FormsService } from "./forms.service";
@@ -110,7 +112,9 @@ export class FormsController {
 		const csv = buildCsv(form, rows, c.req.query("includeRemoved") === "true");
 		return c.body(csv, StatusCodes.OK, {
 			"Content-Type": "text/csv; charset=utf-8",
-			"Content-Disposition": `attachment; filename="${form.slug}-responses.csv"`,
+			"Content-Disposition": contentDispositionFor(
+				exportFileName(form.title, "responses"),
+			),
 		});
 	};
 

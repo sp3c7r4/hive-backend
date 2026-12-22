@@ -13,6 +13,7 @@ export enum EmailTemplates {
 	LIVE_SESSION_INVITE = "live-session-invite",
 	FORM_RESPONSE = "form-response",
 	FORM_EDIT_LINK = "form-edit-link",
+	INSTRUCTOR_MESSAGE = "instructor-message",
 }
 
 export enum Templates {

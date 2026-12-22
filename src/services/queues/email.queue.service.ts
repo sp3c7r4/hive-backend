@@ -22,6 +22,9 @@ export interface EmailJobData<L> {
 	template: EmailTemplates;
 	locals: L;
 	identifier?: string;
+	/** @info - Hive Mail: the From display name and the recipient row to mark when the job ends. */
+	fromName?: string;
+	track?: { recipientId: number };
 	idempotencyKey?: string;
 }
 
